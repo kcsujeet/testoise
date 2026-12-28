@@ -72,6 +72,7 @@
 			"require": "./dist/jsdom.cjs"
 		},
 		"./jest/dom": "./dist/jest/environment.cjs",
+		"./jest/dom/jest-preset": "./dist/jest/preset.cjs",
 		"./vitest/dom": {
 			"types": "./dist/vitest/plugin.d.ts",
 			"default": "./dist/vitest/plugin.js"

@@ -363,27 +363,33 @@ const listen = (env: any) => {
 		return ours?.then ? ours.then(() => rest) : rest;
 	};
 };
-// Jest loads its runtime right after the environment. On our page it gets the one that keeps packages loaded, and the
-// other files of the same project get it too (`@jest-environment node`). A project on another environment, in the same
-// worker, keeps Jest's own.
-{
-	const ours = createRequire(__filename)("./runtime.cjs").default,
-		theirs = jestRuntime.exports.default;
-	if (!theirs.__testoise) {
-		const projects = new Set<string>();
-		const either: any = new Proxy(theirs, {
-			get: (of, key, by) =>
-				key === "__testoise" ? true : Reflect.get(of, key, by),
-			construct(of, args, by) {
-				const { id } = args[0];
-				if (args[1] instanceof PageEnvironment) {
-					projects.add(id);
-					listen(args[1]);
-				}
-				const its = projects.has(id) ? ours : of;
-				return Reflect.construct(its, args, by === either ? its : by);
-			},
-		});
-		jestRuntime.exports = { __esModule: true, default: either };
-	}
-}
+// Jest's runtime, with ours in its place for the projects that are on our page: the one that keeps packages loaded.
+const jests = jestRuntime.exports.default;
+// Loaded before Jest's is replaced, because it extends Jest's.
+const Ours = createRequire(__filename)("./runtime.cjs").default;
+const projects = new Set<string>();
+const instead = (ours: (project: string) => boolean) => {
+	const its: any = new Proxy(jests, {
+		get: (of, key, by) =>
+			key === "__testoise" ? true : Reflect.get(of, key, by),
+		construct(of, args, by) {
+			const { id } = args[0];
+			if (args[1] instanceof PageEnvironment) {
+				projects.add(id);
+				listen(args[1]);
+			}
+			const Runtime = ours(id) ? Ours : of;
+			return Reflect.construct(Runtime, args, by === its ? Runtime : by);
+		},
+	});
+	return its;
+};
+/** What the preset names as Jest's runtime: ours from the first file on. */
+export const Runtime = instead(() => true);
+// Without the preset: Jest loads its runtime right after the environment, so a project gets ours from its first file with
+// a page on (files that ask for `node` too). A project on another environment, in the same worker, keeps Jest's own.
+if (!jests.__testoise)
+	jestRuntime.exports = {
+		__esModule: true,
+		default: instead((id) => projects.has(id)),
+	};

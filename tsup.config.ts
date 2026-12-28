@@ -69,12 +69,26 @@ export default defineConfig([
 		removeNodeProtocol: false,
 		outDir: "dist",
 	},
-	// Jest loads these two with `require`.
+	// Jest loads these with `require`.
 	{
-		entry: ["src/jest/environment.ts", "src/jest/runtime.ts"],
+		entry: [
+			"src/jest/environment.ts",
+			"src/jest/runtime.ts",
+			"src/jest/preset.ts",
+		],
 		format: ["cjs"],
 		platform: "node",
 		target: "node22",
 		outDir: "dist/jest",
+	},
+	{
+		entry: ["src/jest/early.ts"],
+		format: ["cjs"],
+		platform: "node",
+		target: "node22",
+		// The one environment, not a second copy of it.
+		external: ["./environment.cjs"],
+		outDir: "dist/jest",
+		outExtension: () => ({ js: ".cjs" }),
 	},
 ]);
