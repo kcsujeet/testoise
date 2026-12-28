@@ -208,7 +208,8 @@ const takeAgain = () => takers.forEach((take) => take());
 		holder: any = { [name]: was },
 		before = name in e.over ? e.over[name] : undefined,
 		had = name in e.over;
-	// (From what the module holds now: a second spy on it leaves the first in place.)
+	// (As `bun test` does: a second spy on it is the first one, whose restore gives the real one back.)
+	if (!access && live.has(was)) return was;
 	// (A getter or setter is spied on as one: the holder gets an accessor, and so does what the wrapper reads.)
 	if (access)
 		Object.defineProperty(holder, name, {

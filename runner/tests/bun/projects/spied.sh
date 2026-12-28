@@ -27,3 +27,17 @@ test('restored with all the others', () => {
   expect(call()).toBe('real')
 })
 E
+cat > b.test.ts <<'E'
+import {test, expect, jest, beforeEach} from 'bun:test'
+import * as ns from './m'
+const call = () => ns.greet()
+let first: any
+beforeEach(() => { jest.spyOn(ns, 'greet').mockReturnValue('spy') })
+test('spied', () => { first = ns.greet; expect(call()).toBe('spy') })
+test('a second spy is the first', () => { expect(ns.greet === first).toBe(true) })
+test('one restore gives the real one back', () => { (ns.greet as any).mockRestore(); expect(call()).toBe('real') })
+test('spied again', () => { expect(call()).toBe('spy') })
+test('reset', () => { jest.resetAllMocks(); expect(call()).toBe(undefined) })
+test('after a reset', () => { expect(call()).toBe('spy'); jest.restoreAllMocks(); expect(call()).toBe('real') })
+test('last', () => { expect(call()).toBe('spy') })
+E
