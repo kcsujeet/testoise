@@ -111,27 +111,21 @@ const auto = (v: any, jest: any, seen = new Map<any, any>()): any => {
 		const d = Object.getOwnPropertyDescriptor(v, k)!;
 		out[k] = auto("value" in d ? d.value : v[k], jest, seen);
 	}
-	if (typeof v === "function" && v.prototype)
+	// (A class's prototype chain becomes one prototype, and an instance's becomes its own properties, data among them:
+	// React knows a class component by `isReactComponent`, which is no function.)
+	const cls = typeof v === "function";
+	const into = cls ? v.prototype && out.prototype : out;
+	if (into)
 		for (
-			let p = v.prototype;
+			let p = cls ? v.prototype : Object.getPrototypeOf(v);
 			p && p !== Object.prototype && p !== Function.prototype;
 			p = Object.getPrototypeOf(p)
 		)
 			for (const k of Object.getOwnPropertyNames(p)) {
 				const d = Object.getOwnPropertyDescriptor(p, k)!;
-				if (k !== "constructor" && typeof d.value === "function")
-					out.prototype[k] ??= jest.fn();
+				if (k !== "constructor" && "value" in d && !Object.hasOwn(into, k))
+					into[k] = auto(d.value, jest, seen);
 			}
-	else if (typeof v === "object") {
-		const p = Object.getPrototypeOf(v);
-		if (p && p !== Object.prototype)
-			for (const k of Object.getOwnPropertyNames(p))
-				if (
-					k !== "constructor" &&
-					typeof Object.getOwnPropertyDescriptor(p, k)!.value === "function"
-				)
-					out[k] ??= jest.fn();
-	}
 	return out;
 };
 const put = (path: string, m: any, whole: boolean) => {
