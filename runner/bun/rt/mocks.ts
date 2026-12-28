@@ -189,6 +189,10 @@ const eager = (factory: Function) =>
 // The namespace of a bundled module can't be spied on so that its users see it: the spy sits on a plain object, and what
 // that object holds is what the module's getter hands out. Restoring takes it away.
 const live = new Map<object, () => void>();
+// (What a test file holds by name from a spied module, taken again.)
+const takers: (() => void)[] = [];
+const takeAgain = () => takers.forEach((take) => take());
+(globalThis as any).__testoiseLive = (take: () => void) => takers.push(take);
 (globalThis as any).__testoiseSpy = (
 	path: string,
 	name: string,
@@ -225,12 +229,14 @@ const live = new Map<object, () => void>();
 			else e.over[name] = holder[name];
 		};
 	put();
+	takeAgain();
 	const restore = spy.mockRestore.bind(spy),
 		back = () => {
 			restore();
 			delete e.over[name];
 			if (had) e.over[name] = before;
 			live.delete(spy);
+			takeAgain();
 		};
 	Object.defineProperty(spy, "mockRestore", {
 		value: back,

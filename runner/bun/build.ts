@@ -167,8 +167,8 @@ const MOCKS =
 	/(?<![\w$]|(?<!\.\.)\.)(?:jest|mock|vi)\.(mock|module|doMock)\(\s*(["'])([^"'\n]+)\2/g;
 // A mock has to be in place before the modules it is for are loaded: as Jest's transform does, a file's `jest.mock` calls
 // are moved above its imports, and those become `await import` calls where they stand, so that they run after the mocks.
-// Not those in `live`: a name taken from an `await import` is a copy, and a later `spyOn` would not be seen through it.
-const mocksFirst = (src: string, live: Set<string>): string => {
+// A name taken from an `await import` is a copy: for the modules in `spied` it is taken again after each spy and restore.
+const mocksFirst = (src: string, spied: Set<string>): string => {
 	// (Bun's own `mock.module` stays where it is, as under `bun test`.)
 	const calls = [
 		...src.matchAll(/^(?:jest|vi)\.(?:mock|unmock|dontMock)\(/gm),
@@ -196,8 +196,7 @@ const mocksFirst = (src: string, live: Set<string>): string => {
 		(all, what: string | undefined, _q, spec: string, at: number) => {
 			if (
 				/^(bun:test|@jest\/globals|vitest)$/.test(spec) ||
-				spec === here + "/rt/bun-test.ts" ||
-				live.has(spec)
+				spec === here + "/rt/bun-test.ts"
 			)
 				return all;
 			const get = `await import(${JSON.stringify(spec)})`,
@@ -222,7 +221,15 @@ const mocksFirst = (src: string, live: Set<string>): string => {
 			const def = rest.replace(/[,\s]/g, "");
 			if (def) names.unshift(`default: ${def}`);
 			if (ns) out.push(`const ${ns} = ${get}`);
-			if (names.length)
+			if (names.length && spied.has(spec)) {
+				const held = `__testoiseSpied${at}`,
+					take = `{ ${names.join(", ")} }`;
+				out.push(
+					`const ${held} = ${ns || get}`,
+					`let ${take} = ${held}`,
+					`__testoiseLive(() => { (${take} = ${held}); })`,
+				);
+			} else if (names.length)
 				out.push(`const { ${names.join(", ")} } = ${ns || get}`);
 			if (!what) out.push(get);
 			if (first < 0) first = at;
@@ -703,7 +710,8 @@ export const build = async (
 								const abs = (spec: string) =>
 									JSON.stringify(Bun.resolveSync(spec, dirname(path)));
 								// (Once `spyOn` is rewritten nothing may use the name the module was imported under: the bundler would drop the
-								// import, and with it the wrapper the spy stands in. The line at the end keeps the module.)
+								// import, and with it the wrapper the spy stands in. The line at the end keeps the module; where the file mocks,
+								// it moves below the mocks like any other import.)
 								for (const [name, [p, spec]] of spied.get(path) ?? [])
 									src =
 										src.replace(
@@ -712,7 +720,7 @@ export const build = async (
 												"g",
 											),
 											`__testoiseSpy(${JSON.stringify(p)},`,
-										) + `\n;import ${JSON.stringify(spec)}\n`;
+										) + `\nimport ${JSON.stringify(spec)};\n`;
 								const real = (spec: string) =>
 									JSON.stringify(
 										Bun.resolveSync(spec, dirname(path)) + "?real",
