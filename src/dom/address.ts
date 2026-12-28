@@ -260,6 +260,7 @@ const named: Record<string, string> = {
 	ldquo: "\u201c",
 	rdquo: "\u201d",
 	bull: "\u2022",
+	Cross: "\u2a2f",
 	euro: "\u20ac",
 	larr: "\u2190",
 	rarr: "\u2192",
@@ -271,6 +272,37 @@ const named: Record<string, string> = {
 	thinsp: "\u2009",
 	zwnj: "\u200c",
 	zwj: "\u200d",
+	// The ASCII punctuation, which templates write by name.
+	excl: "!",
+	num: "#",
+	dollar: "$",
+	percnt: "%",
+	lpar: "(",
+	rpar: ")",
+	ast: "*",
+	plus: "+",
+	comma: ",",
+	period: ".",
+	sol: "/",
+	colon: ":",
+	semi: ";",
+	equals: "=",
+	quest: "?",
+	commat: "@",
+	lsqb: "[",
+	lbrack: "[",
+	bsol: "\\",
+	rsqb: "]",
+	rbrack: "]",
+	Hat: "^",
+	lowbar: "_",
+	grave: "`",
+	lcub: "{",
+	lbrace: "{",
+	verbar: "|",
+	vert: "|",
+	rcub: "}",
+	rbrace: "}",
 };
 // The names of the characters from U+00A0 to U+00FF, in order.
 "nbsp iexcl cent pound curren yen brvbar sect uml copy ordf laquo not shy reg macr deg plusmn sup2 sup3 acute micro para middot cedil sup1 ordm raquo frac14 frac12 frac34 iquest Agrave Aacute Acirc Atilde Auml Aring AElig Ccedil Egrave Eacute Ecirc Euml Igrave Iacute Icirc Iuml ETH Ntilde Ograve Oacute Ocirc Otilde Ouml times Oslash Ugrave Uacute Ucirc Uuml Yacute THORN szlig agrave aacute acirc atilde auml aring aelig ccedil egrave eacute ecirc euml igrave iacute icirc iuml eth ntilde ograve oacute ocirc otilde ouml divide oslash ugrave uacute ucirc uuml yacute thorn yuml"
@@ -480,25 +512,34 @@ export const parse = (html: string, scripting = true): Parsed[] => {
 		open.push(e);
 		first = name === "pre" || name === "listing";
 	}
-	text(decode(html.slice(last)));
+	// A tag that the text ends inside of is dropped.
+	text(decode(html.slice(last).replace(/<\/?[a-z][^>]*$/i, "")));
 	return root.childNodes;
 };
 const parseDocument = (source: string, scripting = false) => {
 	const html = element("html"),
 		head = element("head"),
 		body = element("body");
+	// Comments written between </head> and <body>, or just after </body>, stay beside the body, as in a browser.
+	const before: Parsed[] = [],
+		after: Parsed[] = [];
+	let beside: Parsed[] | undefined;
 	const place = (n: Parsed) => {
+		if (n.nodeType === 8 && beside) return void beside.push(n);
+		if (n.nodeType === 1) beside = undefined;
 		if (n.localName === "html") {
 			html.attributes = n.attributes;
 			n.childNodes.forEach(place);
 		} else if (n.localName === "head") {
 			head.attributes = n.attributes;
 			head.childNodes.push(...n.childNodes);
+			beside = before;
 		} else if (n.localName === "frameset") {
 			Object.assign(body, n);
 		} else if (n.localName === "body") {
 			body.attributes = n.attributes;
 			body.childNodes.push(...n.childNodes);
+			beside = after;
 		} else if (
 			!body.childNodes.length &&
 			/^(title|meta|link|style|script|base)$/.test(n.localName ?? "")
@@ -508,7 +549,7 @@ const parseDocument = (source: string, scripting = false) => {
 			body.childNodes.push(n);
 	};
 	parse(source, scripting).forEach(place);
-	html.childNodes.push(head, body);
+	html.childNodes.push(head, ...before, body, ...after);
 	return html;
 };
 
@@ -746,9 +787,9 @@ const paint = () => {
 	if (!asked.size) return;
 	// What is due before the frame would be comes first, also when it was asked for later. Behind work that never stops asking
 	// for more, a frame waits a few turns or a third of its time, as other short waits do.
-	const left = due - performance.now(),
-		before = left > 0 && (globalThis as any).__dueWithin?.(left);
-	if (before === "now") {
+	const left = Math.max(0, due - performance.now()),
+		before = (globalThis as any).__dueWithin?.(left);
+	if (before && (before === "now" || !left)) {
 		// (one of a long loop has waited already)
 		if (
 			nested <= QUICK_FRAMES &&
@@ -756,6 +797,8 @@ const paint = () => {
 		)
 			return void later(paint, 0);
 	} else if (before) return void later(paint, left);
+	// The clock comes along, so that what is asked for next is counted from this frame.
+	if (left > 0) (globalThis as any).__skip?.(left);
 	const all = asked;
 	asked = new Map();
 	shown = performance.now();
@@ -780,9 +823,7 @@ define("requestAnimationFrame", (f: any) => {
 		nested = painting ? nested + 1 : 0;
 		since = performance.now();
 		turns = 0;
-		// `due` is when the last one would have come: the next is a frame after that, however early that one was
-		// (within reason: a long row of them must not hold back the next for seconds).
-		due = Math.min(Math.max(due, since), since + QUICK_FRAMES * FRAME) + FRAME;
+		due = since + FRAME;
 		later(
 			paint,
 			nested > QUICK_FRAMES || (globalThis as any).__realTime ? FRAME : 0,

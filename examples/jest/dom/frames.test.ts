@@ -29,3 +29,20 @@ it("counts two frames as two frames", async () => {
 	order.push("two frames");
 	expect(order).toEqual(["33 ms", "two frames"]);
 });
+
+it("still runs a frame before a longer timer after many early frames", async () => {
+	for (let i = 0; i < 10; i++) await frame();
+	const order: string[] = [];
+	setTimeout(() => order.push("80 ms"), 80);
+	await frame();
+	await frame();
+	order.push("two frames");
+	expect(order).toEqual(["two frames"]);
+});
+
+it("moves the clock along with a frame", async () => {
+	const from = performance.now();
+	await frame();
+	await frame();
+	expect(performance.now() - from).toBeGreaterThanOrEqual(16);
+});

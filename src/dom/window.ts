@@ -47,10 +47,19 @@ kinds(
 	Object,
 	"Attr NamedNodeMap DOMStringMap DocumentType CDATASection ProcessingInstruction CustomElementRegistry Screen StyleSheetList MutationRecord Performance Crypto DOMImplementation HTMLFormControlsCollection HTMLOptionsCollection RadioNodeList XPathResult",
 );
+// The window is its own `Window.prototype`: what a test puts there (a `matchMedia` of its own) is found on the window.
+function Window_() {
+	throw new TypeError("Illegal constructor");
+}
+Window_.prototype = g;
+Object.defineProperty(Window_, "name", { value: "Window" });
+Object.defineProperty(Window_, Symbol.hasInstance, {
+	value: (v: unknown) => v === g,
+});
 add({
 	XMLDocument: g.Document,
 	StyleSheet: g.CSSStyleSheet,
-	Window: class Window {},
+	Window: Window_,
 	Location: class Location {},
 	History: class History {},
 	CSS: {

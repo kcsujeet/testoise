@@ -1,4 +1,5 @@
 // Runs before each test file: a clean page, and the project's own files loaded again. Installed packages stay loaded.
+import fs from "node:fs";
 import Module from "node:module";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, beforeEach, chai, expect, vi } from "vitest";
@@ -12,6 +13,8 @@ type Kept = {
 	// As they were when the last file's tests began.
 	globals?: Set<PropertyKey>;
 	loaded?: number;
+	// Names that a file of the project's puts on the page, and that file.
+	named: Map<string, string>;
 	packages: Map<object, Map<PropertyKey, PropertyDescriptor>>;
 	// Takes back what the last file gave to `expect`.
 	undo: (() => void)[];
@@ -32,6 +35,7 @@ const kept: Kept = (shared[Symbol.for("testoise.kept")] ??= {
 	undo: [],
 	holds: new WeakMap(),
 	due: [],
+	named: new Map(),
 	argv: [...process.argv],
 	listeners: new Map(),
 	performance: Object.getOwnPropertyDescriptor(g, "performance")!,
@@ -39,7 +43,9 @@ const kept: Kept = (shared[Symbol.for("testoise.kept")] ??= {
 // A test may define over it (`Object.defineProperty(window, "performance", …)`). It is put back as the file ends.
 const putBackClock = () =>
 	Reflect.defineProperty(g, "performance", kept.performance);
-const loaded = () => shared[Symbol.for("testoise.loaded")] ?? 0;
+const packages = (): string[] => shared[Symbol.for("testoise.loaded")] ?? [];
+const loaded = () => packages().length;
+const loadedBefore = loaded();
 
 // A runner that made one program of all files can say which of them a line was in.
 const named = (line: string) => {
@@ -183,6 +189,46 @@ const cleanUp = async () => {
 	vi.resetModules();
 	for (const again of shared[Symbol.for("testoise.restart")] ?? []) again();
 };
+// Does the code in this file give the page something by this name?
+const texts = new Map<string, string>();
+const puts = (file: string, name: string) => {
+	if (!texts.has(file))
+		try {
+			texts.set(file, fs.readFileSync(file, "utf8"));
+		} catch {
+			texts.set(file, "");
+		}
+	const t = texts.get(file)!;
+	if (!t.includes(name)) return false;
+	const n = name.replace(/\$/g, "\\$");
+	return (
+		new RegExp(
+			`(?<![\\w$]|\\b(?:const|let|var)\\s+)${n}["'\\]]*\\s*=(?![=>])`,
+		).test(t) || new RegExp(`defineProperty\\([^;]*?["']${n}["']`).test(t)
+	);
+};
+// Of names that are new on the page, those only the project's own code puts there: they go with the file. One that a package
+// gives as it loads stays, also if the project sets it too: the package loads only once and so could not put it back.
+const project = (names: string[]) => {
+	const files = new Set<string>();
+	for (const m of g.__vitest_worker__?.evaluatedModules?.idToModuleMap?.values() ??
+		[])
+		if (m.file && !/node_modules/.test(m.file) && !ours(m.file))
+			files.add(m.file);
+	const just = packages()
+		.slice(loadedBefore)
+		.filter((url) => url.startsWith("file:"))
+		.map((url) => fileURLToPath(url));
+	return names.filter((name) => {
+		const last = kept.named.get(name);
+		const file =
+			last && files.has(last) ? last : [...files].find((f) => puts(f, name));
+		if (!file || just.some((f) => puts(f, name))) return false;
+		kept.named.set(name, file);
+		return true;
+	});
+};
+const atStart = new Set(Object.getOwnPropertyNames(g));
 const listeners = () =>
 	new Map(
 		process
@@ -242,6 +288,10 @@ if (g.__shared) {
 		if (g.__once) return;
 		kept.due.push(...kept.undo.splice(0));
 		g.__freshLanguage();
+		// Now, not as the next file starts: its setup files run side by side with this one, and may have put theirs there already.
+		const names = Object.getOwnPropertyNames(g).filter((k) => !atStart.has(k));
+		if (names.length)
+			for (const k of project(names)) Reflect.deleteProperty(g, k);
 		if (kept.loaded !== loaded()) return;
 		for (const [name, now] of listeners())
 			for (const f of now)

@@ -6,7 +6,7 @@
 		"test": "bun run test:core && bun run test:bun && bun run test:vitest && bun run test:jest && bun run test:node",
 		"test:core": "bun test ./tests/",
 		"test:bun": "bun test examples/bun --path-ignore-patterns '**/dom/**' && cd examples && bun --config=bunfig.dom.toml test --isolate",
-		"test:vitest": "cd examples/vitest && bun run test && cd .. && vitest run --root . -c vitest.dom.config.ts",
+		"test:vitest": "cd examples/vitest && bun run test && cd .. && vitest run --root . -c vitest.dom.config.ts && vitest run --root . -c vitest.leftovers.config.ts",
 		"test:jest": "cd examples/jest && bun run test",
 		"test:node": "node --import tsx --import ./examples/node/setup-env.ts --test examples/node/*.test.{ts,tsx}",
 		"test:runner": "bun test ./runner/tests/ && bash runner/tests/bun/run.sh",

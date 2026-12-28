@@ -7,24 +7,33 @@ const busy = async (ms: number) => {
 		await new Promise((done) => setTimeout(done));
 };
 
+const real = () => Number(process.hrtime.bigint()) / 1e6;
+
 it("ends a short wait early, with the clock along", async () => {
-	const start = Date.now();
+	const start = Date.now(),
+		from = real();
 	let took = 0;
 	setTimeout(() => {
 		took = Date.now() - start;
 	}, 45);
-	await busy(25);
+	while (!took) await busy(1);
 	expect(took).toBeGreaterThanOrEqual(44);
+	expect(real() - from).toBeLessThan(took * 0.9);
 });
 
 it("draws the next frame of a loop while a quick test is still busy", async () => {
+	const from = real(),
+		date = performance.now();
 	let frames = 0;
 	const loop = () => {
 		if (++frames < 10) requestAnimationFrame(loop);
 	};
 	requestAnimationFrame(loop);
-	await busy(125); // ten frames of 16 ms would take 144
-	expect(frames).toBe(10);
+	while (frames < 10) await busy(1);
+	const took = real() - from;
+	// Ten frames on the page's clock, in less time than that.
+	expect(performance.now() - date).toBeGreaterThanOrEqual(160);
+	expect(took).toBeLessThan((performance.now() - date) * 0.9);
 });
 
 it("leaves a longer wait alone while there is work", async () => {

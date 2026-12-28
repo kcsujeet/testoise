@@ -193,6 +193,34 @@ export const restartable = (path: string, source: string) => {
 			"const cacheThemes = new",
 			'Object.defineProperty(exports, "__restart", { value: () => { cacheThemes.cache = new Map(); cacheThemes.keys = []; } });\nconst cacheThemes = new',
 		);
+	// React's scheduler: what it had yet to do, and whether a message to itself is on its way. One that got lost as a file ended (its
+	// timers go, or they were fake) would keep it waiting for ever, and React with it.
+	if (/\/scheduler\/cjs\/scheduler\.development\.js$/.test(path)) {
+		const back = [
+			...["taskQueue", "timerQueue"].map((name) => [
+				name,
+				`${name}.length = 0`,
+			]),
+			...["currentTask", "scheduledHostCallback"].map((name) => [
+				name,
+				`${name} = null`,
+			]),
+			...[
+				"isMessageLoopRunning",
+				"isHostCallbackScheduled",
+				"isHostTimeoutScheduled",
+				"isPerformingWork",
+			].map((name) => [name, `${name} = false`]),
+		]
+			.filter(([name]) => new RegExp(`\\b${name} = `).test(source))
+			.map(([, code]) => `${code};`)
+			.join(" ");
+		return source.replace(
+			/^\s*exports\.\w+ = /m,
+			(line) =>
+				`\nObject.defineProperty(exports, "__restart", { value: () => { ${back} } });\n${line}`,
+		);
+	}
 	if (
 		!/\/react(-dom)?\/cjs\/react(-dom|-dom-client|-jsx-runtime|-jsx-dev-runtime)?\.development\.js$/.test(
 			path,

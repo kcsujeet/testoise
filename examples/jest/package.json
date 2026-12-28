@@ -13,6 +13,6 @@
 		"@types/jest": "^30.0.0"
 	},
 	"scripts": {
-		"test": "jest -c jest.config.js && jest -c jest.dom.config.js && jest -c jest.own-environment.config.js"
+		"test": "jest -c jest.config.js && jest -c jest.dom.config.js && jest -c jest.own-environment.config.js && jest -c jest.leftovers.config.js -i"
 	}
 }

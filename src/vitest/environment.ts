@@ -55,7 +55,7 @@ const watchErrors = (g: any) => {
 
 // The small edits to installed packages, made as Node loads them.
 const shared = process as any,
-	LOADED = Symbol.for("testoise.loaded"); // how many files of installed packages so far, for `start`
+	LOADED = Symbol.for("testoise.loaded"); // the files of installed packages so far, for `start`
 let hooked = false;
 const editPackages = (speedEdits: boolean) => {
 	const { registerHooks } = Module as any; // Node 22.15 and later
@@ -64,8 +64,7 @@ const editPackages = (speedEdits: boolean) => {
 	registerHooks({
 		load(url: string, context: any, next: any) {
 			const loaded = next(url, context);
-			if (url.includes("/node_modules/"))
-				shared[LOADED] = (shared[LOADED] ?? 0) + 1;
+			if (url.includes("/node_modules/")) (shared[LOADED] ??= []).push(url);
 			// Vue's test utilities refuse to be told twice to unmount after each test: each file may tell them.
 			if (/\/@vue\/test-utils\//.test(url)) {
 				const text = String(loaded.source ?? "");
@@ -76,7 +75,8 @@ const editPackages = (speedEdits: boolean) => {
 						}
 					: loaded;
 			}
-			if (!/^file:.*\/(react|react-dom|@emotion)\//.test(url)) return loaded;
+			if (!/^file:.*\/(react|react-dom|scheduler|@emotion)\//.test(url))
+				return loaded;
 			const from = fileURLToPath(url),
 				before = (loaded.source ?? fs.readFileSync(from)).toString();
 			let source = restartable(from, before);

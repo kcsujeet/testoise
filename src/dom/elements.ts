@@ -164,7 +164,7 @@ const run = (target: any, event: any, capture: boolean) => {
 		for (const l of list) {
 			if (l.capture !== capture || l.gone) continue;
 			if (l.once) target.removeEventListener(event.type, l.fn, { capture });
-			event.currentTarget = self;
+			event._at = self;
 			const before = g.event;
 			g.event = event;
 			// A passive listener cannot cancel the event.
@@ -184,7 +184,12 @@ const run = (target: any, event: any, capture: boolean) => {
 		const name = onName(event.type);
 		let on = target[name];
 		// A handler written as an attribute, `<div onclick="…">`, as on jsdom with scripts switched on.
-		if (on === null && target._a?.has(name) && !g.__noScripts)
+		if (
+			on === null &&
+			target._a?.has(name) &&
+			!g.__noScripts &&
+			!target._mute?.has(name)
+		)
 			on = written_(target, target._a.get(name));
 		else if (
 			(target.nodeType === 1 && slotted.has(event.type)) ||
@@ -196,8 +201,10 @@ const run = (target: any, event: any, capture: boolean) => {
 		const before = g.event;
 		g.event = event;
 		try {
-			event.currentTarget = self;
+			event._at = self;
 			if (on.call(self, event) === false) event.preventDefault();
+		} catch (error) {
+			report(error);
 		} finally {
 			g.event = before;
 		}
@@ -294,7 +301,7 @@ const dispatch = (target: any, event: any) => {
 			run(path[i], event, false);
 		}
 	event.eventPhase = 0;
-	event.currentTarget = null;
+	event._at = null;
 	if (event._deep) event._t = seen(path[0], path[path.length - 1]);
 	if (event._rel) {
 		event.relatedTarget = seen(event._rel, path[path.length - 1]);
@@ -327,7 +334,14 @@ class Event_ {
 	get srcElement() {
 		return this.target;
 	}
-	currentTarget: any = null;
+	// Kept apart, as `target` is: a `currentTarget` of the test's own set on the event does not stop its dispatch.
+	_at: any = null;
+	get currentTarget() {
+		return this._at;
+	}
+	set currentTarget(v: any) {
+		this._at = v;
+	}
 	eventPhase = 0;
 	isTrusted = false;
 	_stop = false;
@@ -930,7 +944,7 @@ class Node_ extends EventTarget_ {
 		return this._insert(n, null);
 	}
 	insertBefore(n: any, ref: any) {
-		return this._insert(n, ref);
+		return this._insert(n, ref ?? null); // `undefined` is null to a browser
 	}
 	_insert(n: any, ref: any): any {
 		if (!(n instanceof Node_)) {
@@ -982,6 +996,7 @@ class Node_ extends EventTarget_ {
 			custom.connected(n);
 		}
 		if (scripts && n.nodeType === 1) runScripts(n);
+		if (iframes && n.nodeType === 1) loadFrames(n);
 		return n;
 	}
 	removeChild(n: any) {
@@ -1307,6 +1322,12 @@ const first = (root: any, f: (e: any) => boolean) => {
 	return null;
 };
 class CharacterData_ extends Node_ {
+	_insert(): never {
+		throw new DOMException(
+			`Node can't be inserted in a ${(this as any).nodeName} parent.`,
+			"HierarchyRequestError",
+		);
+	}
 	_d: string;
 	constructor(d = "") {
 		super();
@@ -1476,6 +1497,37 @@ const shorthand: Record<string, string[]> = {
 	animation: ["name", "duration", "delay"].map((x) => "animation-" + x),
 	outline: ["width", "style", "color"].map((x) => "outline-" + x),
 };
+// A text of styles cut at each `;`, but not at one in a string, in brackets or after a backslash. Comments go.
+const declarations = (t: string) => {
+	const out: string[] = [];
+	let part = "",
+		quote = "",
+		depth = 0,
+		from = 0;
+	for (let i = 0; i < t.length; i++) {
+		const c = t[i]!;
+		if (c === "\\") i++;
+		else if (quote) {
+			if (c === quote) quote = "";
+		} else if (c === '"' || c === "'") quote = c;
+		else if (c === "/" && t[i + 1] === "*") {
+			const end = t.indexOf("*/", i + 2);
+			part += t.slice(from, i);
+			from = end < 0 ? t.length : end + 2;
+			i = from - 1;
+		} else if (c === "(") depth++;
+		else if (c === ")") depth--;
+		else if (c === ";" && depth <= 0) {
+			out.push(part + t.slice(from, i));
+			part = "";
+			from = i + 1;
+		}
+	}
+	out.push(part + t.slice(from));
+	return out;
+};
+const sideOf =
+	/^(margin|padding|scroll-margin|scroll-padding)-(top|right|bottom|left)$/;
 class Style_ {
 	_m = new Map<string, string>();
 	_p: Set<string> | undefined;
@@ -1494,6 +1546,16 @@ class Style_ {
 		this._q = byName && important ? k : undefined;
 		if (v === null || v === undefined || v === "") {
 			this._raw = undefined;
+			// Taking one side away from all four leaves the other three.
+			const side = sideOf.exec(k);
+			if (side && this._m.has(side[1]!)) {
+				const four = ["top", "right", "bottom", "left"].map(
+					(s) => `${side[1]}-${s}`,
+				);
+				const values = four.map((n) => this.getPropertyValue(n));
+				this._m.delete(side[1]!);
+				for (let i = 0; i < 4; i++) this._m.set(four[i]!, values[i]!);
+			}
 			if (!this._m.delete(k)) return;
 		} else {
 			// (jsdom up to 26 puts these at the end when they are written again.)
@@ -1515,6 +1577,9 @@ class Style_ {
 		if (important) (this._p ??= new Set()).add(k);
 		else this._p?.delete(k);
 		version++;
+		this._tell();
+	}
+	_tell() {
 		if (!this._e) return;
 		this._e._a.set("style", ""); // the text itself comes from here; the attribute stays, empty, when nothing is left
 		if (this._e._al) this._e._listAttributes(this._e._al);
@@ -1542,10 +1607,7 @@ class Style_ {
 	getPropertyValue(k: string) {
 		const own = this._m.get(k);
 		if (own !== undefined) return own;
-		const side =
-			/^(margin|padding|scroll-margin|scroll-padding)-(top|right|bottom|left)$/.exec(
-				k,
-			);
+		const side = sideOf.exec(k);
 		const all = side && this._m.get(side[1]!)?.split(/\s+/);
 		if (all) {
 			const [t, r = t, b = t, l = r] = all;
@@ -1557,6 +1619,11 @@ class Style_ {
 		if (k === "overflow-x" || k === "overflow-y") {
 			const o = this._m.get("overflow")?.split(/\s+/);
 			if (o) return (k === "overflow-y" && o[1]) || o[0]!;
+		}
+		// `background: blue` names the colour too.
+		if (k === "background-color") {
+			const b = this._m.get("background");
+			if (b && takes(k, b)) return b;
 		}
 		return "";
 	}
@@ -1577,7 +1644,8 @@ class Style_ {
 	}
 	set cssText(t: string) {
 		this._m.clear();
-		for (const part of String(t).split(/;(?![^(]*\))/)) {
+		this._raw = undefined;
+		for (const part of declarations(String(t))) {
 			const i = part.indexOf(":");
 			if (i > 0) {
 				const v = part.slice(i + 1).trim();
@@ -1589,6 +1657,9 @@ class Style_ {
 				);
 			}
 		}
+		if (this._m.size) return;
+		version++;
+		this._tell(); // the attribute is there afterwards, even with nothing in it
 	}
 	[Symbol.iterator]() {
 		return this._m.keys();
@@ -1787,10 +1858,11 @@ const readFrom = (style: any, k: string): string => {
 	return value;
 };
 const lastRule = (e: any, k: string): string | undefined => {
-	if (tagsAt !== version || tagsOf !== document_)
-		(tags = [...document_.querySelectorAll("style")]),
+	const doc = oldJsdom() ? document_ : e.ownerDocument;
+	if (tagsAt !== version || tagsOf !== doc)
+		(tags = [...doc.querySelectorAll("style")]),
 			(tagsAt = version),
-			(tagsOf = document_);
+			(tagsOf = doc);
 	if (!tags.length) return;
 	// A query by role asks the same of every ancestor again and again while nothing changes.
 	if (saidAt !== version || saidEdits !== sheetEdits)
@@ -1798,17 +1870,52 @@ const lastRule = (e: any, k: string): string | undefined => {
 	let of = said.get(e);
 	if (!of) said.set(e, (of = new Map()));
 	if (of.has(k)) return of.get(k);
-	const value = findRule(e, k);
+	const value = (oldJsdom() ? findRule : cascadedRule)(e, k);
 	of.set(k, value);
 	return value;
 };
+const keysOf = (e: any) => [
+	"*",
+	e.localName,
+	...(e.id ? ["#" + e.id] : []),
+	...[...e.classList].map((c) => "." + c),
+];
+// A rule's styles are only read when its text can name this one.
+const cannotSet = (r: any, k: string) => {
+	const text = r._o.style ? undefined : r._o.body;
+	return (
+		text !== undefined &&
+		!text.includes(k) &&
+		!shorts(k).some((s) => text.includes(s))
+	);
+};
+// From jsdom 27 the cascade is a browser's: `!important`, then how specific the selector is, then what was written last.
+const cascadedRule = (e: any, k: string): string | undefined => {
+	const keys = keysOf(e);
+	let top = -1,
+		place = -1,
+		value: string | undefined;
+	for (let i = 0; i < tags.length; i++) {
+		const sheet = tags[i].sheet;
+		if (!sheet) continue;
+		const by = file(sheet);
+		for (const key of keys)
+			for (const [at, selector, r] of by.get(key) ?? []) {
+				if (cannotSet(r, k)) continue;
+				const v = readFrom(r.style, k);
+				if (!v) continue;
+				const w = (r.style.getPropertyPriority(k) ? 1e8 : 0) + weight(selector),
+					later = i * 1e6 + at;
+				if (w < top || (w === top && later < place)) continue;
+				try {
+					if (e.matches(selector)) (top = w), (place = later), (value = v);
+				} catch {} // a pseudo-element, which no element is
+			}
+	}
+	return value === "unset" ? undefined : value;
+};
 const findRule = (e: any, k: string): string | undefined => {
-	const keys = [
-		"*",
-		e.localName,
-		...(e.id ? ["#" + e.id] : []),
-		...[...e.classList].map((c) => "." + c),
-	];
+	const keys = keysOf(e);
 	for (let i = tags.length - 1; i >= 0; i--) {
 		const sheet = tags[i].sheet;
 		if (!sheet) continue;
@@ -1818,14 +1925,7 @@ const findRule = (e: any, k: string): string | undefined => {
 		for (const key of keys)
 			for (const [at, selector, r] of by.get(key) ?? []) {
 				if (at < best) continue;
-				// A rule's styles are only read when its text can name this one.
-				const text = r._o.style ? undefined : r._o.body;
-				if (
-					text !== undefined &&
-					!text.includes(k) &&
-					!shorts(k).some((s) => text.includes(s))
-				)
-					continue;
+				if (cannotSet(r, k)) continue;
 				const v = readFrom(r.style, k);
 				if (!v) continue;
 				try {
@@ -1839,7 +1939,7 @@ const oldJsdom = () => g.__jsdom < 27;
 const declared = (e: any, k: string): string | undefined => {
 	const own = e._s?._m.get(k);
 	if (oldJsdom()) return (e._s && readFrom(e._s, k)) || lastRule(e, k);
-	if (!g.__cascade) return own;
+	if (!g.__cascade) return e._s?.getPropertyValue(k) || lastRule(e, k);
 	const sheet = fromSheets(e, k);
 	return (sheet.wins || own === undefined ? sheet.value : own) || undefined;
 };
@@ -1869,7 +1969,7 @@ const painting = (e: any, k: string): string => {
 		return e.parentElement ? painting(e.parentElement, k) : "CanvasText";
 	}
 	v = g.__oldColor?.(v) ?? v;
-	return g.__oldCss?.(k, v, true) || v; // written back through `cssstyle`: `canvastext`
+	return g.__oldCss?.(k, v, true) ?? v; // written back through `cssstyle`: `canvastext`
 };
 const wholes: Record<string, string[]> = {
 	background: ["background-color"],
@@ -1926,11 +2026,7 @@ const computedAsDeclared = (e: any, k: string): string => {
 		}
 		return unset(k);
 	}
-	return (
-		(g.__cascade || oldJsdom() ? declared(e, k) : undefined) ||
-		e._s?.getPropertyValue(k) ||
-		unset(k)
-	);
+	return declared(e, k) || e._s?.getPropertyValue(k) || unset(k);
 };
 // style[0] is the name of the first property.
 for (let i = 0; i < 100; i++)
@@ -1941,10 +2037,15 @@ for (let i = 0; i < 100; i++)
 		},
 	});
 class Computed_ extends Style_ {
-	getPropertyValue(k: string) {
-		return computed(this._e, k);
+	// What a test writes onto one stays on it, as in jsdom: the element is not touched.
+	_w?: Map<string, string>;
+	_set(k: string, v: any) {
+		(this._w ??= new Map()).set(k, String(v));
 	}
-	setProperty() {
+	getPropertyValue(k: string) {
+		return this._w?.get(k) ?? computed(this._e, k);
+	}
+	setProperty(): never {
 		throw new DOMException(
 			"Computed styles are read-only.",
 			"NoModificationAllowedError",
@@ -2202,12 +2303,21 @@ export class Element_ extends Node_ {
 	get prefix() {
 		return null;
 	}
+	// Made for a <template>, or copied from one there. Until it is on the page, jsdom makes no handlers of its `on…` attributes:
+	// those are kept in `_mute`.
+	_apart = false;
+	_mute: Set<string> | undefined = undefined;
 	_clone() {
 		const c = make(this.localName, this.namespaceURI);
 		if (this._ns) c._ns = new Map(this._ns);
 		for (const [k, v] of this._a) c._put(k, v);
-		if (this._s && this._s._raw === undefined)
+		// (one with nothing in it would leave an empty attribute)
+		if (this._s?._m.size && this._s._raw === undefined)
 			c.style.cssText = this._s.cssText;
+		if (this._apart) {
+			c._apart = true;
+			c._mute = this._mute && new Set(this._mute);
+		}
 		return c;
 	}
 	getAttribute(n: string): string | null {
@@ -2239,6 +2349,9 @@ export class Element_ extends Node_ {
 			this._s!._raw = v;
 		}
 		this._a.set(n, v);
+		if (this._apart && n.startsWith("on"))
+			if (this.isConnected) this._mute?.delete(n);
+			else (this._mute ??= new Set()).add(n);
 		version++;
 		if ((this as any)._al) this._listAttributes((this as any)._al);
 		this._changed?.(n, v);
@@ -2397,12 +2510,12 @@ export class Element_ extends Node_ {
 		return serialize(this);
 	}
 	insertAdjacentElement(w: string, e: any) {
-		({
-			beforebegin: () => this.before(e),
-			afterbegin: () => this.prepend(e),
-			beforeend: () => this.append(e),
-			afterend: () => this.after(e),
-		})[w]!();
+		const where = String(w).toLowerCase();
+		if (where === "beforebegin") this.before(e);
+		else if (where === "afterbegin") this.prepend(e);
+		else if (where === "beforeend") this.append(e);
+		else if (where === "afterend") this.after(e);
+		else throw new DOMException(`"${w}" is not a position.`, "SyntaxError");
 		return e;
 	}
 	insertAdjacentText(w: string, t: string) {
@@ -3236,6 +3349,8 @@ class HTMLInputElement_ extends HTMLElement_ {
 		fire(this, "change", "Event", { bubbles: true });
 	}
 	stepUp(n = 1) {
+		if (!/^(number|range|date|month|week|time|datetime-local)$/.test(this.type))
+			throw new DOMException("This input has no steps.", "InvalidStateError");
 		this.value = String(
 			(Number(this.value) || 0) + n * (Number(this._a.get("step")) || 1),
 		);
@@ -3418,6 +3533,11 @@ class HTMLFormElement_ extends HTMLElement_ {
 				e._v = null;
 				e._c = null;
 				e._chosen = false;
+				if (e instanceof HTMLSelectElement_) {
+					for (const o of e.options as any) o._sel = null;
+					e._none = false;
+					version++;
+				}
 			}
 	}
 	checkValidity() {
@@ -3502,11 +3622,32 @@ class HTMLSelectElement_ extends HTMLElement_ {
 		return this.multiple ? "select-multiple" : "select-one";
 	}
 	declare multiple: boolean;
+	// What is chosen stays so when a select is made to hold several: one passed over stays passed over.
+	_put(name: string, v: any) {
+		if (name === "multiple" && !this._a.has(name))
+			for (const o of this.options as any) {
+				const chosen = o.selected;
+				if (chosen !== (o._sel ?? o._a.has("selected"))) o._sel = chosen;
+			}
+		super._put(name, v);
+	}
+	// A select made to hold one choice lets go of all but the last, for good.
+	_drop(name: string) {
+		if (name === "multiple" && this._a.has(name))
+			for (const o of [...this.options]
+				.filter((o: any) => o.selected)
+				.slice(0, -1))
+				(o as any)._sel = false;
+		super._drop(name);
+	}
 	get options() {
 		return collection(this.querySelectorAll("option"));
 	}
 	get length() {
 		return this.options.length;
+	}
+	[Symbol.iterator]() {
+		return this.options[Symbol.iterator]();
 	}
 	add(o: any, before: any = null) {
 		const at =
@@ -3550,9 +3691,14 @@ class HTMLOptionElement_ extends HTMLElement_ {
 	get selected(): boolean {
 		const s = this._select;
 		const own = this._sel ?? this._a.has("selected");
-		if (own || !s || s.multiple || s._none || (s._a.has("size") && s.size > 1))
+		if (!s || s.multiple || s._none || (s._a.has("size") && s.size > 1))
 			return own;
 		const all = [...s.options];
+		// One choice only: of several marked as chosen, the last has it.
+		if (own)
+			return !all
+				.slice(all.indexOf(this) + 1)
+				.some((o: any) => o._sel ?? o._a.has("selected"));
 		return (
 			!all.some((o: any) => o._sel ?? o._a.has("selected")) &&
 			all.find(
@@ -3756,7 +3902,7 @@ class HTMLTableRowElement_ extends HTMLElement_ {
 	}
 }
 class HTMLIFrameElement_ extends HTMLElement_ {
-	_doc: any = null;
+	_doc: any = (iframes++, null);
 	get contentDocument() {
 		if (!this.isConnected) return null;
 		if (!this._doc) {
@@ -3797,6 +3943,84 @@ class HTMLIFrameElement_ extends HTMLElement_ {
 }
 url(HTMLIFrameElement_, "src");
 reflect(HTMLIFrameElement_, ["name", "srcdoc", "allow", "sandbox"]);
+// The declarations of a block, and the blocks nested in it.
+const nesting = (t: string): [string, string[]] => {
+	if (!t.includes("{")) return [t, []];
+	const blocks: string[] = [];
+	let own = "",
+		depth = 0,
+		from = 0,
+		quote = "";
+	for (let i = 0; i < t.length; i++) {
+		const c = t[i]!;
+		if (c === "\\") i++;
+		else if (quote) {
+			if (c === quote) quote = "";
+		} else if (c === '"' || c === "'") quote = c;
+		else if (c === "{") depth++;
+		else if (c === "}" && --depth === 0) {
+			blocks.push(t.slice(from, i + 1).trim());
+			from = i + 1;
+		} else if (c === ";" && !depth) {
+			own += t.slice(from, i + 1);
+			from = i + 1;
+		}
+	}
+	return [depth ? own : own + t.slice(from), blocks];
+};
+// A value as a browser writes it back: an address quoted, a font's name in double quotes.
+const rewritten = (name: string, v: string) => {
+	const out = v.replace(
+		/url\(\s*((?:\\.|[^"'()\\\s])+)\s*\)/g,
+		(_, u) => `url("${u.replace(/\\(.)/g, "$1")}")`,
+	);
+	return name === "font-family" ? out.replace(/'([^'"\\]*)'/g, '"$1"') : out;
+};
+// The parts a short form stands for, listed beside it.
+const partsOf = (name: string, v: string): [string, string][] => {
+	if (v.includes("(")) return [];
+	const w = v.split(/\s+/);
+	if (name === "margin" || name === "padding") {
+		const [t = "", r = t, b = t, l = r] = w;
+		return four(name).map((n, i) => [n, [t, r, b, l][i]!]);
+	}
+	if (name === "flex" && /^[\d.]+$/.test(w[0]!)) {
+		const [grow = "", shrink = "1", basis = "0%"] = w;
+		return [
+			["flex-grow", grow],
+			["flex-shrink", shrink],
+			["flex-basis", basis],
+		];
+	}
+	return [];
+};
+// What a rule of a sheet declares, as a browser's object model lists it: nothing CSS does not know, values written out
+// its way, and the parts of a short form. (An element's own `style` is left as written.)
+const declaredStyle = (text: string) => {
+	const style = new Style_(null);
+	style.cssText = text;
+	const known = new Map<string, string>();
+	for (const [k, v] of style._m)
+		if (k.startsWith("--")) known.set(k, v);
+		else if (k.startsWith("-") || k in Style_.prototype)
+			known.set(k, rewritten(k, v));
+	style._m = known;
+	style._raw = style.cssText; // the rule is still written with its short forms
+	const all = new Map<string, string>();
+	for (const [k, v] of known) {
+		const parts = partsOf(k, v);
+		for (const [part, value] of parts) {
+			all.set(part, value);
+			if (style._p?.has(k)) style._p.add(part);
+		}
+		all.set(
+			k,
+			k === "flex" && parts.length ? parts.map((p) => p[1]).join(" ") : v,
+		);
+	}
+	style._m = all;
+	return style;
+};
 // Rules are read only when someone asks for them.
 class Rule_ {
 	_i: any;
@@ -3853,15 +4077,19 @@ class Rule_ {
 			? { mediaText: this.conditionText, length: 1 }
 			: undefined;
 	}
+	// What is declared here, and the rules written inside, apart.
+	get _parts(): [string, string[]] {
+		return (this._o.parts ??= nesting(this._o.body ?? ""));
+	}
 	get style() {
 		if (this._at && this._at !== "font-face") return undefined;
-		if (!this._o.style) {
-			this._o.style = new Style_(null);
-			this._o.style.cssText = this._o.body ?? "";
-		}
-		return this._o.style;
+		return (this._o.style ??= declaredStyle(this._parts[0]));
 	}
 	get cssRules() {
+		if (!this._at)
+			return (this._o.rules ??= this._parts[1].map((r) =>
+				rule(r, this.parentStyleSheet, this),
+			));
 		return /^(media|supports|container|layer|keyframes)$/.test(this._at!)
 			? (this._o.rules ??= readRules(
 					this._o.body ?? "",
@@ -3872,11 +4100,12 @@ class Rule_ {
 	}
 	get cssText(): string {
 		const { head, body } = this._o;
-		return body === null
-			? head + ";"
-			: this.cssRules
-				? `${head} {\n  ${this.cssRules.map((r: any) => r.cssText).join("\n  ")}\n}`
-				: `${head} { ${this.style?.cssText ?? body} }`;
+		if (body === null) return head + ";";
+		const own = this.style?._raw ?? this.style?.cssText;
+		const inside = this.cssRules?.map((r: any) => r.cssText);
+		if (!inside || (!this._at && !inside.length))
+			return `${head} { ${own ?? body} }`;
+		return `${head} {\n  ${[...(own ? [own] : []), ...inside].join("\n  ")}\n}`;
 	}
 }
 const Import_ = class extends Rule_ {},
@@ -3898,7 +4127,11 @@ const rule = (t: string, sheet: any, parent: any = null) => {
 };
 const readRules = (css: string, sheet: any, parent: any = null) => {
 	const out: any[] = [],
-		t = css.replace(/\/\*[\s\S]*?\*\//g, "");
+		// Comments go, but what only looks like one inside a string stays.
+		t = css.replace(
+			/("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')|\/\*[\s\S]*?(?:\*\/|$)/g,
+			(_, text) => text ?? "",
+		);
 	let depth = 0,
 		from = 0,
 		quote = "";
@@ -3917,6 +4150,9 @@ const readRules = (css: string, sheet: any, parent: any = null) => {
 			if (r.trim().length > 1) out.push(rule(r, sheet, parent));
 		}
 	}
+	// A block still open where the text ends is closed there, as a browser does.
+	if (depth > 0)
+		out.push(rule(t.slice(from) + "}".repeat(depth), sheet, parent));
 	return out;
 };
 class Sheet_ {
@@ -4001,6 +4237,13 @@ class HTMLCanvasElement_ extends HTMLElement_ {
 }
 class HTMLTemplateElement_ extends HTMLElement_ {
 	content = new DocumentFragment_();
+	cloneNode(deep = false) {
+		const c = super.cloneNode(deep);
+		if (deep)
+			for (let k = this.content.firstChild; k; k = k.nextSibling)
+				c.content.appendChild(k.cloneNode(true));
+		return c;
+	}
 }
 class HTMLDetailsElement_ extends HTMLElement_ {
 	get open() {
@@ -4050,6 +4293,16 @@ class HTMLMediaElement_ extends HTMLElement_ {
 	}
 	pause() {}
 	load() {}
+	_muted: boolean | null = null;
+	get muted() {
+		return this._muted ?? this._a.has("muted");
+	}
+	// Told at once, as jsdom does; a browser tells it a task later.
+	set muted(v: any) {
+		if (!!v === this.muted) return;
+		this._muted = !!v;
+		fire(this, "volumechange", "Event", {});
+	}
 }
 
 const classes: Record<string, any> = {
@@ -4144,10 +4397,29 @@ const runScripts = (n: any) => {
 	run(n);
 	walk(n, run);
 };
+// An iframe with no address of its own fires `load` once the code that put it on the page is done, and again if it is
+// moved. As a promise, not a timer: jsdom's arrives before a runner gets from a hook to its test.
+const settled = Promise.resolve();
+let iframes = 0; // made so far
+const loadFrames = (n: any) => {
+	if (!n.isConnected) return;
+	const load = (e: any) => {
+		if (e.localName !== "iframe") return;
+		const src = e._a.get("src");
+		if (src && !src.startsWith("about:blank") && !e._a.has("srcdoc")) return;
+		settled.then(() => {
+			if (e.isConnected) dispatch(e, new Event_("load"));
+		});
+	};
+	load(n);
+	walk(n, load);
+};
+let apart = false; // what is made now is for a <template>
 const convert = (n: any): any => {
 	if (n.nodeType === 3) return new Text_(n.data);
 	if (n.nodeType === 8) return new Comment_(n.data);
 	const e = make(n.localName, n.namespaceURI);
+	e._apart = apart;
 	for (const a of n.attributes) {
 		if (a.ns) (e._ns ??= new Map()).set(a.name, a.ns);
 		e._put(a.name, a.value);
@@ -4158,11 +4430,15 @@ const convert = (n: any): any => {
 };
 const setInner = (e: any, h: any) => {
 	h = h == null ? "" : String(h);
-	clear(e);
+	const into =
+		e.localName === "template" && e.namespaceURI === HTML ? e.content : e;
+	clear(into);
 	if (e.localName === "html" && e.namespaceURI === HTML) return setRoot(e, h);
 	if (!h) return;
-	if (!/[<&\r\0]/.test(h)) {
-		e.appendChild(new Text_(h));
+	// What is inside a <style> or <script> is text, whatever it looks like.
+	const raw = e.namespaceURI === HTML && /^(style|script)$/.test(e.localName);
+	if (raw || !/[<&\r\0]/.test(h)) {
+		into.appendChild(new Text_(h));
 		return;
 	}
 	const t = oldDoc.createElement("template");
@@ -4175,16 +4451,20 @@ const setInner = (e: any, h: any) => {
 				: undefined;
 	t.innerHTML = space ? `<${space}>${h}</${space}>` : h;
 	const from = space ? t.content.childNodes[0] : t.content;
-	const into = e.localName === "template" ? e.content : e;
 	// Inside an element these three tags are passed over, as a browser does; what is in them stays.
 	const parsed =
 		e.localName !== "html" && /<(html|head|body)[\s/>]/i.test(h)
 			? withoutPageTags(from.childNodes)
 			: from.childNodes;
-	for (const c of parsed) {
-		const n = into.appendChild(convert(c));
-		// A defined tag becomes its element right away, on the page or not; a template's content stays as written.
-		if (custom && into === e) custom.created(n);
+	apart = into !== e;
+	try {
+		for (const c of parsed) {
+			const n = into.appendChild(convert(c));
+			// A defined tag becomes its element right away, on the page or not; a template's content stays as written.
+			if (custom && !apart) custom.created(n);
+		}
+	} finally {
+		apart = false;
 	}
 };
 // What is written into <html> always makes a head and a body, even from nothing.
@@ -4284,8 +4564,13 @@ export const serialize = (n: any): string => {
 	if (n._al || !n._a)
 		for (const a of n.attributes) s += ` ${a.name}="${quoted(a.value)}"`;
 	else for (const k of n._a.keys()) s += ` ${k}="${quoted(n.getAttribute(k))}"`;
-	if (/^(script|style)$/.test(n.localName))
-		return `${s}>${n.textContent}</${n.localName}>`;
+	if (/^(script|style)$/.test(n.localName)) {
+		// Text as it is; a comment put there is still written as one.
+		let raw = "";
+		for (let c = n.firstChild; c; c = c.nextSibling)
+			raw += c.nodeType === 3 ? c.data : serialize(c);
+		return `${s}>${raw}</${n.localName}>`;
+	}
 	return voids.has(n.localName) ? s + ">" : `${s}>${inner(n)}</${n.localName}>`;
 };
 
@@ -4958,7 +5243,9 @@ class Document_ extends Node_ {
 		oldDoc.cookie = v;
 	}
 	get title() {
-		return this.head.querySelector("title")?.textContent ?? "";
+		return (this.head.querySelector("title")?.textContent ?? "")
+			.replace(/[\t\n\f\r ]+/g, " ")
+			.replace(/^ | $/g, "");
 	}
 	set title(v) {
 		let t = this.head.querySelector("title");
@@ -5007,7 +5294,17 @@ class Document_ extends Node_ {
 		return attr(null, n, "");
 	}
 	importNode(n: any, deep = false) {
-		return n instanceof Node_ ? n.cloneNode(deep) : convert(n);
+		if (!(n instanceof Node_)) return convert(n);
+		const c = n.cloneNode(deep);
+		// Brought into this document, its `on…` attributes work.
+		const here = (e: any) => {
+			if (!e._apart) return;
+			e._apart = false;
+			e._mute = undefined;
+		};
+		here(c);
+		if (deep) walk(c, here);
+		return c;
 	}
 	adoptNode(n: any) {
 		n.remove();
@@ -5077,7 +5374,7 @@ class Document_ extends Node_ {
 	}
 	implementation = {
 		createHTMLDocument: (t = "") => {
-			const d = page("");
+			const d = page("<!DOCTYPE html>");
 			d.title = t;
 			return d;
 		},
@@ -5103,14 +5400,16 @@ class Document_ extends Node_ {
 	}
 }
 Object.assign(Document_.prototype, { nodeType: 9, nodeName: "#document" });
-// A failed assertion may hand a node to `JSON.stringify` (Jest writing its results): jsdom's are "{}" there, and
+// A node may be handed to `JSON.stringify` (a failed assertion, a key made of an argument): a browser's is "{}", and
 // ours would go round in circles through parentNode.
-if (g.__cascade)
-	Object.defineProperty(Node_.prototype, "toJSON", {
-		configurable: true,
-		writable: true,
-		value: () => ({}),
-	});
+Object.defineProperty(Node_.prototype, "toJSON", {
+	configurable: true,
+	writable: true,
+	// One with nothing of its own, that has all the rest from the node: a replacer handed it still sees an element.
+	value() {
+		return Object.create(this);
+	},
+});
 tag(Document_, "Document");
 const fill = (d: any, source: string) => {
 	const parsed = new old.DOMParser().parseFromString(
@@ -5119,10 +5418,35 @@ const fill = (d: any, source: string) => {
 	).documentElement;
 	d._insert(convert(parsed), null);
 };
+// The <!DOCTYPE> a text begins with: its name and, after PUBLIC or SYSTEM, its ids.
+const doctypeOf = (source: string, d: any) => {
+	const m =
+		/^\s*(?:<!--[\s\S]*?-->\s*)*<!doctype\s+([^\s>]+)(?:\s+(public|system)\s+(?:"([^"]*)"|'([^']*)')(?:\s+(?:"([^"]*)"|'([^']*)'))?)?/i.exec(
+			source,
+		);
+	if (!m) return null;
+	const name = m[1]!.toLowerCase(),
+		first = m[3] ?? m[4] ?? "",
+		open = m[2]?.toLowerCase() === "public";
+	return Object.create(
+		Node_.prototype,
+		Object.fromEntries(
+			Object.entries({
+				nodeType: 10,
+				nodeName: name,
+				name,
+				publicId: open ? first : "",
+				systemId: open ? (m[5] ?? m[6] ?? "") : first,
+				ownerDocument: d,
+			}).map(([k, value]) => [k, { value, enumerable: true }]),
+		),
+	);
+};
 const page = (source: string): any => {
 	const d: any = new Document_();
 	d.ownerDocument = null;
 	fill(d, source);
+	Object.defineProperty(d, "doctype", { value: doctypeOf(source, d) });
 	Object.defineProperty(d, "defaultView", { value: null, configurable: true });
 	return d;
 };

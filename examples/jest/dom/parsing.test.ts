@@ -51,3 +51,26 @@ it("settles promises between two timers due together", async () => {
 	});
 	expect(order).toEqual(["after the first", "second"]);
 });
+
+it("leaves an onclick from a template alone, as jsdom does, until it is set again", () => {
+	const g = globalThis as any,
+		t = document.createElement("template"),
+		click = (e: Element) => e.dispatchEvent(new MouseEvent("click"));
+	g.clicks = 0;
+	t.innerHTML = '<button onclick="clicks++">a</button>';
+	const from = t.content.firstElementChild!;
+	const copy = from.cloneNode(true) as Element;
+	copy.setAttribute("onmouseover", "clicks++");
+	document.body.append(copy);
+	click(copy);
+	copy.dispatchEvent(new MouseEvent("mouseover"));
+	expect(g.clicks).toBe(0);
+	expect(copy.getAttribute("onclick")).toBe("clicks++");
+	click(document.importNode(from, true));
+	expect(g.clicks).toBe(1);
+	copy.setAttribute("onclick", "clicks += 10");
+	click(copy);
+	expect(g.clicks).toBe(11);
+	copy.remove();
+	delete g.clicks;
+});

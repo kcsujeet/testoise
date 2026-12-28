@@ -51,6 +51,15 @@ const start = () => {
 				none(h);
 			};
 		}
+		// While a file's last jobs are let finish, what one throws fails nothing: a runner is done with the file, and on
+		// jsdom these die with the window.
+		let draining = false;
+		const call = (f: any, a: any[]) => {
+			if (!draining) return f(...a);
+			try {
+				f(...a);
+			} catch {}
+		};
 		// All that is due runs in one go, as in Node: promises settle between two timers, but no other turn gets in.
 		const tick = g.process?.nextTick,
 			micro = g.queueMicrotask,
@@ -70,7 +79,7 @@ const start = () => {
 					h.f = null;
 					byId.delete(h.id);
 					more = true;
-					f(...h.a);
+					call(f, h.a);
 					break;
 				}
 			} finally {
@@ -223,7 +232,7 @@ const start = () => {
 					byId.delete(h.id);
 				}
 				try {
-					f(...h.a);
+					call(f, h.a);
 				} finally {
 					if (late[0] && late[0].due <= at) soon(fire);
 					else si(look);
@@ -247,11 +256,18 @@ const start = () => {
 			(q.some((h) => h.f)
 				? "now"
 				: late.length > 0 && late[0]!.due <= now() + ms);
+		// Moves the clock on, for a frame that comes early.
+		g.__skip = (ms: number) => {
+			if (g.__fakeClock || g.__realTime || spent + ms > MOST) return;
+			off += Math.ceil(ms);
+			spent += ms;
+		};
 		// Waits until what is due now has run (at most `ms`): a job cut off half way leaves its library thinking it still runs.
 		// The same for the next animation frame. A loop that never ends is left after a few.
 		g.__drain = (ms = 50) =>
 			new Promise<void>((done) => {
 				spent = 0;
+				draining = true;
 				const end = real() + ms,
 					last = now() + 60,
 					see = () =>
@@ -279,7 +295,10 @@ const start = () => {
 						f(...h.a);
 					} catch {} // no test is left to blame
 				}
-			si(done);
+			si(() => {
+				draining = false;
+				done();
+			});
 		};
 		g.__clearTimers = () => {
 			for (const h of byId.values()) h.f = null;
