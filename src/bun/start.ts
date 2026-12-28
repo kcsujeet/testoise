@@ -17,6 +17,8 @@ export type PageOptions = {
 	realTime?: boolean;
 };
 
+// Bun's own, which stay real while its clock is faked.
+const later = { setTimeout, clearTimeout, setImmediate };
 const REPLACED = [
 	"navigator",
 	"localStorage",
@@ -27,6 +29,39 @@ const REPLACED = [
 	"CustomEvent",
 	"Storage",
 ];
+
+// `shouldAdvanceTime`: a faked clock that goes on by itself, `ms` at a time. As the page's own clock (dom/clock.ts) it goes on
+// once nothing has been left to do for QUIET turns of the loop, and not only after that time; at most MOST ms ahead in all.
+const QUIET = 12,
+	MOST = 5000;
+let stopSteps = () => {};
+const steps = (ms: number, go: (ms: number) => void) => {
+	let quiet = 0,
+		ahead = 0,
+		on = true,
+		timer: any;
+	const step = () => {
+		quiet = 0;
+		later.clearTimeout(timer);
+		timer = later.setTimeout(step, ms);
+		go(ms);
+	};
+	const look = () => {
+		if (!on) return;
+		if ((globalThis as any).__waits?.()) quiet = 0;
+		else if (++quiet >= QUIET && ahead < MOST) {
+			ahead += ms;
+			step();
+		}
+		if (ahead < MOST) later.setImmediate(look);
+	};
+	timer = later.setTimeout(step, ms);
+	later.setImmediate(look);
+	return () => {
+		on = false;
+		later.clearTimeout(timer);
+	};
+};
 
 /** Gives `bun test` testoise's page. Call it in a preload file, before your own setup. */
 export const startTestoiseDom = (options: PageOptions = {}) => {
@@ -48,16 +83,30 @@ export const startTestoiseDom = (options: PageOptions = {}) => {
 	lendHttp(g);
 	g.__jsdom = jsdomVersion();
 	// Bun's fake timers work inside Bun's own setTimeout, so ours steps aside while they are on.
-	for (const api of [jest, vi] as any[]) {
-		const { useFakeTimers, useRealTimers } = api;
-		api.useFakeTimers = (...a: any[]) => {
+	const apis: any[] = [jest, vi];
+	try {
+		// (Under `bun test` a file that imports `vitest` gets another `vi` than one that imports `bun:test`.)
+		const other = createRequire(import.meta.url)("vitest").vi;
+		if (other && other !== vi) apis.push(other);
+	} catch {}
+	for (const api of apis) {
+		const { useFakeTimers: fake, useRealTimers: unfake } = api;
+		api.useFakeTimers = (o?: any, ...a: any[]) => {
 			g.__fakeClock = true;
-			useFakeTimers(...a);
+			stopSteps();
+			if (o?.shouldAdvanceTime && !options.realTime) {
+				const { shouldAdvanceTime, advanceTimeDelta = 20, ...rest } = o;
+				fake(rest, ...a);
+				stopSteps = steps(advanceTimeDelta, (ms) =>
+					api.advanceTimersByTime(ms),
+				);
+			} else fake(o, ...a);
 			return api;
 		};
 		api.useRealTimers = (...a: any[]) => {
 			g.__fakeClock = false;
-			useRealTimers(...a);
+			stopSteps();
+			unfake(...a);
 			g.__clockBack?.();
 			return api;
 		};

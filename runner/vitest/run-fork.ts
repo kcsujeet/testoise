@@ -13,8 +13,8 @@ import {
 import { dirname, resolve } from "node:path";
 import { abandoned, keep } from "../core/called-off";
 import { engines, outcome } from "../core/engine";
+import { merge } from "../core/formats";
 import { over, silent, wasStopped, watch } from "../core/guard";
-import { merge } from "./formats";
 import { own } from "./own";
 
 const [out, results] = process.argv.slice(2).map((p) => resolve(p)) as string[],

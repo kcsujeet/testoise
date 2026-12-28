@@ -8,6 +8,7 @@ import {
 	writeFileSync,
 	writeSync,
 } from "node:fs";
+import { serve } from "../../core/formats.ts";
 import {
 	type Block,
 	type Case,
@@ -324,6 +325,10 @@ export const run = async (
 		process.platform === "darwin" ? "libSystem.B.dylib" : "libc.so.6",
 		{ dup2: { args: ["i32", "i32"], returns: "i32" } },
 	);
+	// (Before the copies are made: they share the table's memory.)
+	const formats = process.env.TESTOISE_FORMATS_FILE,
+		keep =
+			formats && (globalThis as any).__minidom ? serve(formats, dir) : () => {};
 	const one = async (path: string): Promise<any> => {
 		if (R.hold) {
 			const hold = R.hold;
@@ -390,6 +395,7 @@ export const run = async (
 			unhandled(e, 1);
 		}
 		if (flags.bail) writeFileSync(dir + "/failed", String(before_ + out.fail));
+		keep();
 		out.all = now() - t0;
 		return out;
 	};

@@ -14,6 +14,7 @@ import { dirname, join, resolve } from "node:path";
 import { lock, runDir } from "../core/cache";
 import { calledOff, give, keep, takeAlong } from "../core/called-off";
 import { engines } from "../core/engine";
+import { merge } from "../core/formats";
 import { limit, stopped, watch } from "../core/guard";
 import { rewind as library } from "../native";
 import { testFiles } from "./build";
@@ -381,6 +382,7 @@ const env: any = {
 		? "0" /* it would have the next file's tests under way */
 		: (process.env.TESTOISE_SPARE ?? "1"),
 	TESTOISE_PER: "1",
+	TESTOISE_FORMATS_FILE: out + "/formats.bin",
 	TESTOISE_RUN_DIR: results,
 	// Libraries an earlier run's tests loaded: loaded in the parent, so that a copy that uses one can still be put back.
 	...(existsSync(out + "/libs.json") && !existsSync(out + "/nolibs")
@@ -441,6 +443,7 @@ const part = async (list: string[], dir: string, args: string[]) => {
 			TESTOISE_RUN_DIR: dir,
 		});
 	}
+	merge(out + "/formats.bin", dir);
 	for (const r of read(dir)) {
 		got.set(r.name, r);
 		where.set(r.name, [dir, list.indexOf(r.name)]);

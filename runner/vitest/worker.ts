@@ -7,11 +7,11 @@ import { pathToFileURL } from "node:url";
 import { init, runBaseTests, setupEnvironment } from "vitest/worker";
 // @ts-ignore
 import makeBeat from "../core/beat.cjs";
+import { serve } from "../core/formats";
 // @ts-ignore
 import helpers from "../core/helpers.cjs";
 import prime from "../core/prime.cjs";
 import { copies, root } from "./forked";
-import { serve } from "./formats";
 import { applyFlags, bailed, drop, failed, hears, take } from "./results";
 
 const g = globalThis as any;

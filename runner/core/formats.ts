@@ -246,8 +246,7 @@ export const serve = (file: string, dir: string) => {
 export const merge = (file: string, dir: string) => {
 	const names = readdirSync(dir).filter((n) => /^formats-\d+\.log$/.test(n));
 	if (!names.length) return;
-	const t0 = performance.now(),
-		records = new Map<string, Record<string, string>>(),
+	const records = new Map<string, Record<string, string>>(),
 		limit = 1e6 * +(process.env.TESTOISE_FORMATS_MB || 256);
 	let id = "";
 	for (const name of names) {
@@ -350,7 +349,4 @@ export const merge = (file: string, dir: string) => {
 		]),
 	);
 	renameSync(tmp, file);
-	console.log(
-		`NOTE number formats kept: ${records.size} formatters learnt, ${n} in the table, ${(body.length / 1e6).toFixed(0)} MB, ${Math.round(performance.now() - t0)} ms`,
-	);
 };

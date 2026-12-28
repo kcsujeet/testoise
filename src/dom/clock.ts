@@ -345,6 +345,7 @@ const start = () => {
 			g.__requestOut = (n: number) => {
 				out += n;
 			};
+			g.__waits = () => out > 0;
 			// Counted until the answer is there, and again while its body is read.
 			const during = (p: any) => {
 				out++;
