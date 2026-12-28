@@ -47,11 +47,15 @@ const PLUGINS = [
 	plugins.Immutable,
 	plugins.AsymmetricMatcher,
 ];
+// A file that imports from 'vitest' gets Vitest's snapshots from `bun test`: pretty-format as it stands, and an error
+// that was thrown printed as the value it is, not as its message.
+const VITEST = PLUGINS.slice(QUIRKS.length);
 const print = (v: any) =>
 	format(v, {
-		plugins: PLUGINS,
+		plugins: state.likeVitest ? VITEST : PLUGINS,
 		escapeString: false,
 		printBasicPrototype: false,
+		escapeRegex: state.likeVitest,
 	}).replace(/\r\n|\r/g, "\n");
 let file = "",
 	known: Record<string, string> | null = null,
@@ -155,7 +159,9 @@ const trim = (s: string) => s.replace(/^\n|\n$/g, "");
 const dedent = (s: string) => {
 	const lines = trim(s.replace(/\n[ \t]*$/, "\n")).split("\n"),
 		n = Math.min(
-			...lines.filter((l) => l.trim()).map((l) => l.match(/^ */)![0].length),
+			...lines
+				.filter((l) => l.trim())
+				.map((l) => l.match(/^[ \t]*/)![0].length),
 		);
 	return lines.map((l) => l.slice(n)).join("\n");
 };
@@ -180,11 +186,12 @@ expect.extend({
 	},
 });
 const thrown = (self: any, got: any) => {
-	if (self.promise === "rejects") return String(got?.message ?? got);
+	const of = (e: any) => (state.likeVitest ? e : String(e?.message ?? e));
+	if (self.promise === "rejects") return of(got);
 	try {
 		got();
 	} catch (e: any) {
-		return String(e?.message ?? e);
+		return of(e);
 	}
 	return null;
 };

@@ -83,8 +83,10 @@ const flags: any = {
 	filterAt = new Set<number>(); // where they stand: `-t save save` has the word twice
 let rebuild = false,
 	update = false,
-	rerun = 1,
-	config = resolve(cwd, "bunfig.toml");
+	rerun = 1;
+// Each `-c` is a set-up of its own (its preloads and its files): a suite run several ways is one program and one run.
+const configs: string[] = [],
+	conditions: string[] = [];
 const hand = async (why: string): Promise<never> => {
 	if (calledOff) return new Promise<never>(() => {}); // a killed child is no reason to start another
 	process.stderr.write(
@@ -113,16 +115,14 @@ for (let i = 0; i < argv.length; i++) {
 	else if (a === "--todo") flags.todo = true;
 	else if (a === "--only") flags.only = true;
 	else if (a === "-u" || a === "--update-snapshots") update = true;
-	else if (a === "-c" || a === "--config") config = resolve(cwd, value());
+	else if (a === "-c" || a === "--config") configs.push(resolve(cwd, value()));
+	else if (a === "--conditions") conditions.push(...value().split(","));
 	else if (a === "--rebuild") rebuild = true;
 	else if (a === "--globals") flags.globals = value();
 	else if (a === "--bail") flags.bail = v.length ? +v[0]! : 1;
 	else await hand(`${a} is not supported`);
 }
-const bunfig: any = existsSync(config)
-	? Bun.TOML.parse(readFileSync(config, "utf8"))
-	: {};
-const test = bunfig.test ?? {};
+if (!configs.length) configs.push(resolve(cwd, "bunfig.toml"));
 const KNOWN = [
 	"root",
 	"preload",
@@ -138,39 +138,49 @@ const KNOWN = [
 	"retry",
 	"rerunEach",
 ];
-for (const k of Object.keys(test))
-	if (!KNOWN.includes(k) && !(k === "coverage" && !test[k]))
-		await hand(`bunfig.toml test.${k} is not supported`);
-for (const k of [
-	"define",
-	"loader",
-	"jsx",
-	"jsxImportSource",
-	"jsxFactory",
-	"macros",
-])
-	if (k in bunfig) await hand(`bunfig.toml ${k} is not supported`);
-flags.retry ??= test.retry;
-if (rerun === 1 && test.rerunEach) rerun = test.rerunEach;
-const preloads = [test.preload ?? []]
-	.flat()
-	.map((p: string) =>
-		Bun.resolveSync(p.startsWith(".") || p.startsWith("/") ? p : p, cwd),
+const setups: { config: string; preloads: string[]; all: string[] }[] = [];
+for (const [i, config] of configs.entries()) {
+	const bunfig: any = existsSync(config)
+		? Bun.TOML.parse(readFileSync(config, "utf8"))
+		: {};
+	const test = bunfig.test ?? {};
+	for (const k of Object.keys(test))
+		if (!KNOWN.includes(k) && !(k === "coverage" && !test[k]))
+			await hand(`bunfig.toml test.${k} is not supported`);
+	for (const k of [
+		"define",
+		"loader",
+		"jsx",
+		"jsxImportSource",
+		"jsxFactory",
+		"macros",
+	])
+		if (k in bunfig) await hand(`bunfig.toml ${k} is not supported`);
+	if (!i) {
+		flags.retry ??= test.retry;
+		if (rerun === 1 && test.rerunEach) rerun = test.rerunEach;
+	}
+	setups.push({
+		config,
+		preloads: [test.preload ?? []]
+			.flat()
+			.map((p: string) => Bun.resolveSync(p, cwd)),
+		all: testFiles(
+			cwd,
+			test.root ?? ".",
+			[test.pathIgnorePatterns ?? []].flat(),
+		),
+	});
+}
+const all = [...new Set(setups.flatMap((s) => s.all))];
+const chosen = (f: string) =>
+	!filters.length ||
+	filters.some((x) =>
+		x.startsWith("./") || x.startsWith("/")
+			? f.startsWith(resolve(cwd, x))
+			: f.slice(cwd.length + 1).includes(x),
 	);
-const all = testFiles(
-	cwd,
-	test.root ?? ".",
-	[test.pathIgnorePatterns ?? []].flat(),
-);
-const files = filters.length
-	? all.filter((f) =>
-			filters.some((x) =>
-				x.startsWith("./") || x.startsWith("/")
-					? f.startsWith(require("node:path").resolve(cwd, x))
-					: f.slice(cwd.length + 1).includes(x),
-			),
-		)
-	: all;
+const files = all.filter(chosen);
 // What the program can't do as `bun test` does it: a file that asks for its modules anew. Such files are left to
 // `bun test` itself, in a process beside ours, and their lines and counts stand with ours.
 const ANEW =
@@ -234,8 +244,12 @@ const stamp = (paths: string[]) =>
 			return `${p} -`;
 		}
 	});
+const inputs = JSON.stringify([
+	setups.map((s) => [s.preloads, s.all]),
+	conditions,
+]);
 const settings = [
-	config,
+	...configs,
 	"tsconfig.json",
 	"jsconfig.json",
 	"package.json",
@@ -250,7 +264,7 @@ const current = () => {
 		const was = JSON.parse(readFileSync(out + "/inputs.json", "utf8"));
 		return (
 			was.bun === bun &&
-			was.tests === all.join("\n") &&
+			was.tests === inputs &&
 			was.stamp.join("\n") === stamp(was.paths).join("\n")
 		);
 	} catch {
@@ -265,7 +279,13 @@ const build = async (free: () => void) => {
 		{
 			cwd,
 			stdin: Buffer.from(
-				JSON.stringify([cwd, preloads, compiled, out, { edits: true }]),
+				JSON.stringify([
+					cwd,
+					setups.map((s) => s.preloads),
+					compiled,
+					out,
+					{ edits: true, conditions },
+				]),
 			),
 			stdout: "pipe",
 			stderr: "inherit",
@@ -290,7 +310,7 @@ const build = async (free: () => void) => {
 		...new Set(
 			[
 				...settings,
-				...preloads,
+				...setups.flatMap((s) => s.preloads),
 				...stock,
 				...b.inputs,
 				...folders,
@@ -307,12 +327,7 @@ const build = async (free: () => void) => {
 	];
 	keep(
 		out + "/inputs.json",
-		JSON.stringify({
-			bun,
-			tests: all.join("\n"),
-			paths,
-			stamp: stamp(paths),
-		}),
+		JSON.stringify({ bun, tests: inputs, paths, stamp: stamp(paths) }),
 	);
 	if (process.env.TESTOISE_VERBOSE)
 		process.stderr.write(
@@ -328,29 +343,53 @@ if (stale()) {
 	held.free();
 }
 if (!files.length) await hand("no test file matches");
-const passed = argv.filter((a, i) => !filterAt.has(i) && a !== "--rebuild");
-const beside = theirs.length
-	? Bun.spawn(
-			[
-				process.execPath,
-				"--no-install",
-				"test",
-				theirs.length > 8
-					? `--parallel=${Number(process.env.TESTOISE_COPIES ?? 4)}`
-					: "--isolate",
-				...passed,
-				...theirs.map((f) => "./" + f.slice(cwd.length + 1)),
-			],
-			{ cwd, stdin: "ignore", stdout: "pipe", stderr: "pipe" },
-		)
-	: null;
-const heard = beside
-	? Promise.all([
-			new Response(beside.stdout).text(),
-			new Response(beside.stderr).text(),
-			beside.exited,
-		])
-	: null;
+const passed = argv.filter(
+	(a, i) =>
+		!filterAt.has(i) &&
+		a !== "--rebuild" &&
+		!/^(-c|--config)(=|$)/.test(a) &&
+		!/^(-c|--config)$/.test(argv[i - 1] ?? ""),
+);
+const bunTest = async (setup: number, args: string[], list: string[]) => {
+	const p = Bun.spawn(
+		[
+			process.execPath,
+			"--no-install",
+			"test",
+			...args,
+			...(existsSync(setups[setup]!.config)
+				? [`--config=${setups[setup]!.config}`]
+				: []),
+			...passed,
+			...list.map((f) => "./" + f.slice(cwd.length + 1)),
+		],
+		{ cwd, stdin: "ignore", stdout: "pipe", stderr: "pipe" },
+	);
+	const [o, e, exit] = await Promise.all([
+		new Response(p.stdout).text(),
+		new Response(p.stderr).text(),
+		p.exited,
+	]);
+	return { o, e, exit, rss: Number(p.resourceUsage()!.maxRSS) };
+};
+const heard = Promise.all(
+	setups.flatMap((s, i) => {
+		const list = theirs.filter((f) => s.all.includes(f));
+		return list.length
+			? [
+					bunTest(
+						i,
+						[
+							list.length > 8
+								? `--parallel=${Number(process.env.TESTOISE_COPIES ?? 4)}`
+								: "--isolate",
+						],
+						list,
+					),
+				]
+			: [];
+	}),
+);
 const results = runFiles + "/copies";
 const copies = String(Number(process.env.TESTOISE_COPIES ?? 4));
 // The library that puts a copy's memory back. "": none here, and every file gets a copy of its own.
@@ -388,6 +427,10 @@ const env: any = {
 	...(existsSync(out + "/libs.json") && !existsSync(out + "/nolibs")
 		? { TESTOISE_LIBS: readFileSync(out + "/libs.json", "utf8") }
 		: {}),
+	// How long each run took before: the longest are started first.
+	...(existsSync(out + "/times.json")
+		? { TESTOISE_TIMES: out + "/times.json" }
+		: {}),
 };
 const go = async (args: string[], extra: any) => {
 	const p = watch(
@@ -409,10 +452,20 @@ const read = (dir: string) =>
 				.filter(Boolean)
 				.map((l) => JSON.parse(l)),
 		);
-// What runs: each file, or each of its runs under --rerun-each.
-const runs = mine.flatMap((f) =>
-	rerun > 1 ? Array.from({ length: rerun }, (_, k) => `${f}\t${k + 1}`) : [f],
+// What runs: each file under each set-up that has it, or each of those runs under --rerun-each. A run is named
+// "file", then its set-up's number and its run number where there is more than one.
+const tag = (i: number) => (setups.length > 1 ? `\t@${i}` : "");
+const runs = setups.flatMap((s, i) =>
+	mine
+		.filter((f) => s.all.includes(f))
+		.flatMap((f) =>
+			rerun > 1
+				? Array.from({ length: rerun }, (_, k) => `${f}${tag(i)}\t${k + 1}`)
+				: [f + tag(i)],
+		),
 );
+const setupOf = (run: string) => Number(run.match(/\t@(\d+)/)?.[1] ?? 0);
+const numberOf = (run: string) => run.match(/\t(\d+)$/)?.[1];
 // A compiled program's built-ins are read-only: a file that changes one is run uncompiled. Which files did is kept, so
 // that the next time they run beside the compiled ones and not after them.
 const FIXED = /read-only in a compiled executable/;
@@ -464,6 +517,7 @@ const part = async (list: string[], dir: string, args: string[]) => {
 const uncompiled = ["--no-install", out + "/main.js"],
 	compiledToo = ["--aot-program-file", out + "/prog"];
 const fileOf = (run: string) => run.split("\t")[0]!;
+const baseOf = (run: string) => run.replace(/\t\d+$/, "");
 // A file that spends seconds in the same loops is several times faster just in time than in the compiled program: which
 // ones is measured over the runs, as for the other test runners (core/engine.ts).
 const choice = engines(out + "/engine.json");
@@ -505,6 +559,17 @@ const back = runs.filter((f) => {
 });
 await part(back, runFiles + "/back", compiledToo);
 choice.save();
+keep(
+	out + "/times.json",
+	JSON.stringify(
+		Object.fromEntries(
+			runs.flatMap((f) => {
+				const ms = got.get(f)?.all;
+				return ms ? [[f, Math.round(ms)]] : [];
+			}),
+		),
+	),
+);
 const sum = {
 		pass: 0,
 		fail: 0,
@@ -535,16 +600,18 @@ const lost = (f: string) => {
 const failed = new Set(
 	runs
 		.filter((f) => lost(f) || got.get(f).fail || got.get(f).errors)
-		.map(fileOf),
+		.map(baseOf),
 );
-const died = new Set(runs.filter((f) => got.get(f)?.died).map(fileOf));
+const died = new Set(runs.filter((f) => got.get(f)?.died).map(baseOf));
 // (A copy the guard killed ends with signal 9.)
 const overLimit = stopped.length
 	? runs
 			.filter((f) => /wait status 9\b/.test(got.get(f)?.error ?? ""))
 			.map(fileOf)
 	: [];
-for (const f of new Set(runs.map(fileOf))) if (!failed.has(f)) delete once[f];
+const failedFiles = new Set([...failed].map(fileOf));
+for (const f of new Set(runs.map(fileOf)))
+	if (!failedFiles.has(f)) delete once[f];
 const instead: { o: string; e: string; exit: number }[] = [],
 	passedThere = new Set<string>(),
 	needed = new Map<string, number>();
@@ -552,31 +619,17 @@ if (failed.size && !process.env.TESTOISE_NO_RECHECK) {
 	const queue = [...failed];
 	await Promise.all(
 		Array.from({ length: Math.min(Number(copies), queue.length) }, async () => {
-			for (let f; (f = queue.shift()); ) {
-				const p = Bun.spawn(
-					[
-						process.execPath,
-						"--no-install",
-						"test",
-						"--isolate",
-						...passed,
-						"./" + f.slice(cwd.length + 1),
-					],
-					{ cwd, stdin: "ignore", stdout: "pipe", stderr: "pipe" },
-				);
-				const [o, e, exit] = await Promise.all([
-					new Response(p.stdout).text(),
-					new Response(p.stderr).text(),
-					p.exited,
-				]);
-				needed.set(f, Math.round(Number(p.resourceUsage()!.maxRSS) / 1e6));
-				if (exit && !died.has(f)) {
-					failed.delete(f);
+			for (let key; (key = queue.shift()); ) {
+				const f = fileOf(key);
+				const r = await bunTest(setupOf(key), ["--isolate"], [f]);
+				needed.set(f, Math.round(r.rss / 1e6));
+				if (r.exit && !died.has(key)) {
+					failed.delete(key);
 					delete once[f];
 					continue;
 				}
-				instead.push({ o, e, exit });
-				if (!exit) passedThere.add(f);
+				instead.push(r);
+				if (!r.exit) passedThere.add(f);
 			}
 		}),
 	);
@@ -610,14 +663,15 @@ const ran = new Set<string>();
 runs.forEach((f) => {
 	const r = got.get(f),
 		[dir, k] = where.get(f) ?? [results, fast.indexOf(f)],
-		[file, run] = f.split("\t");
+		file = fileOf(f),
+		run = numberOf(f);
 	if (
-		failed.has(file!) ||
-		(run && run !== "1" && got.get(file + "\t1")?.unloaded)
+		failed.has(baseOf(f)) ||
+		(run && run !== "1" && got.get(baseOf(f) + "\t1")?.unloaded)
 	)
 		return;
 	if (r?.unrun) return;
-	ran.add(file);
+	ran.add(baseOf(f));
 	write(1, text(dir, k, 1));
 	const err = text(dir, k, 2),
 		head = `\n${file!.slice(cwd.length + 1)}:${run ? ` (run #${run})` : ""}\n`;
@@ -659,10 +713,13 @@ const add = (o: string, e: string, exit: number) => {
 };
 // (Our own run's exit says only that something failed: with every result in, the counts say it.)
 if (instead.length && runs.every((f) => got.has(f))) code = 0;
-if (heard) add(...(await heard));
+for (const r of await heard) add(r.o, r.e, r.exit);
 for (const r of instead) add(r.o, r.e, r.exit);
 const total = sum.pass + sum.fail + sum.skip + sum.todo,
-	n = files.length,
+	n = setups.reduce(
+		(n, s) => n + files.filter((f) => s.all.includes(f)).length,
+		0,
+	),
 	took = performance.now() - t0;
 const time =
 	took >= 1000 ? `[${(took / 1000).toFixed(2)}s]` : `[${took.toFixed(2)}ms]`;

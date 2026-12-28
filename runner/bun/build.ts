@@ -226,17 +226,44 @@ const exportsOf = (path: string, seen = new Set<string>()): Set<string> => {
 	return names;
 };
 
+// A package that finds a program or a native library of its own platform beside itself (esbuild, rollup) does not find
+// it from inside the program: it is loaded from where it is installed.
+const PLATFORM = /(darwin|linux|win32|freebsd|android|macos|windows)/;
+const native = new Map<string, boolean>();
+const byPlatform = (path: string) => {
+	const at = path.lastIndexOf("/node_modules/");
+	if (at < 0) return false;
+	const parts = path.slice(at + 14).split("/"),
+		dir =
+			path.slice(0, at + 14) +
+			parts.slice(0, parts[0]!.startsWith("@") ? 2 : 1).join("/");
+	let is = native.get(dir);
+	if (is === undefined) {
+		try {
+			const p = JSON.parse(readFileSync(dir + "/package.json", "utf8"));
+			is = Object.keys(p.optionalDependencies ?? {}).some((n) =>
+				PLATFORM.test(n),
+			);
+		} catch {
+			is = false;
+		}
+		native.set(dir, is);
+	}
+	return is;
+};
+
 export const build = async (
 	cwd: string,
-	preloads: string[],
+	setups: string[][],
 	files: string[],
 	out: string,
-	o: { edits: boolean; plain?: boolean },
+	o: { edits: boolean; plain?: boolean; conditions?: string[] },
 	absent = new Set<string>(),
 ): Promise<{ mocked: number; inputs: string[] }> => {
 	mkdirSync(out, { recursive: true });
 	const mocked = new Map<string, boolean>(); // module path -> mocked without a factory somewhere
 	const keys = new Map<string, Set<string>>(); // what the factories of a module no loader reads give it
+	const preloads = [...new Set(setups.flat())];
 	const ours = [...new Set([...preloads, ...files, ...replacers(cwd)])];
 	for (const f of ours) {
 		const src = readFileSync(f, "utf8");
@@ -309,17 +336,29 @@ export const build = async (
 		),
 	];
 	const page = preloads.some((p) => OUR_PAGE.test(p)),
-		rest = preloads.filter((p) => !OUR_PAGE.test(p));
+		rest = (list: string[]) => list.filter((p) => !OUR_PAGE.test(p));
 	const main = [
 		`import ${JSON.stringify(here + "/rt/bun-test.ts")}`,
 		...(page ? [`import ${JSON.stringify(here + "/rt/page.ts")}`] : []),
-		...rest.map((p) => `import ${JSON.stringify(p)}`),
+		// One set-up is loaded as it stands; of several, each process loads its own before it takes a file.
+		...(setups.length > 1
+			? []
+			: rest(preloads).map((p) => `import ${JSON.stringify(p)}`)),
 		`import { run } from ${JSON.stringify(here + "/rt/run.ts")}`,
 		`await run({`,
 		...files.map(
 			(f) => `  ${JSON.stringify(f)}: () => import(${JSON.stringify(f)}),`,
 		),
-		`}, ${JSON.stringify(files.filter((f) => /\bfrom\s*["']vitest["']/.test(readFileSync(f, "utf8"))))})`,
+		`}, ${JSON.stringify(files.filter((f) => /\bfrom\s*["']vitest["']/.test(readFileSync(f, "utf8"))))}, [`,
+		...(setups.length > 1
+			? setups.map(
+					(list) =>
+						`  async () => { ${rest(list)
+							.map((p) => `await import(${JSON.stringify(p)})`)
+							.join("; ")} },`,
+				)
+			: []),
+		`])`,
 	].join("\n");
 	writeFileSync(out + "/main.ts", main);
 	const own = new Set(ours);
@@ -327,6 +366,7 @@ export const build = async (
 		entrypoints: [out + "/main.ts"],
 		target: "bun",
 		format: "esm",
+		conditions: o.conditions,
 		throw: false,
 		root: cwd,
 		sourcemap: "external",
@@ -367,6 +407,25 @@ export const build = async (
 					b.onLoad({ filter: /./, namespace: "raw" }, ({ path }: any) => ({
 						loader: "text",
 						contents: readFileSync(path, "utf8"),
+					}));
+					b.onResolve(
+						{ filter: /^(@[\w.-]+\/)?[\w-][\w.-]*(\/.*)?$/ },
+						({ path, importer }: any) => {
+							if (!importer) return;
+							let p: string;
+							try {
+								p = Bun.resolveSync(path, dirname(importer));
+							} catch {
+								return;
+							}
+							return byPlatform(p) ? { path: p, namespace: "disk" } : undefined;
+						},
+					);
+					// (Asked for when it is used, not as the program starts: what the parent loads from disk starts Bun's helper
+					// threads, which no copy takes with it, and a worker a test makes there never starts.)
+					b.onLoad({ filter: /./, namespace: "disk" }, ({ path }: any) => ({
+						loader: "js",
+						contents: `module.exports = globalThis.__testoiseRequire(${JSON.stringify(path)})`,
 					}));
 					b.onResolve({ filter: /\?real$/ }, ({ path }: any) =>
 						CODE.test(path.slice(0, -5))
@@ -557,14 +616,7 @@ export const build = async (
 		)
 		.filter((n: string) => !n.startsWith(".") && !absent.has(n));
 	if (!r.success && missing.length)
-		return build(
-			cwd,
-			preloads,
-			files,
-			out,
-			o,
-			new Set([...absent, ...missing]),
-		);
+		return build(cwd, setups, files, out, o, new Set([...absent, ...missing]));
 	if (!r.success)
 		throw new Error(
 			r.logs
@@ -589,6 +641,8 @@ export const build = async (
 				"--aot",
 				"--no-compile-runtime",
 				"--compile-exec-argv=--no-install",
+				// (What is loaded from disk has to find its own packages from there.)
+				"--compile-autoload-package-json",
 				"--aot-allow-code-from-disk",
 				"--env=disable",
 				"main.js",

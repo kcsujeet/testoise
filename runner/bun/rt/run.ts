@@ -12,6 +12,7 @@ import { serve } from "../../core/formats.ts";
 import {
 	type Block,
 	type Case,
+	collect,
 	counted,
 	type Fn,
 	type Hook,
@@ -291,6 +292,7 @@ const runFile = async (rootBlock: Block, out: any, flags: Flags) => {
 export const run = async (
 	files: Record<string, () => Promise<unknown>>,
 	vitest: string[] = [],
+	setups: (() => Promise<void>)[] = [],
 ) => {
 	const likeVitest = new Set(vitest);
 	const all = Object.keys(files),
@@ -298,6 +300,9 @@ export const run = async (
 			process.env.TESTOISE_FILES?.split("\n").filter(
 				(f) => f.split("\t")[0]! in files,
 			) ?? all;
+	// Which set-up a run is of: its name says (cli.ts).
+	const setupOf = (run: string) => Number(run.match(/\t@(\d+)/)?.[1] ?? 0);
+	let ready: Promise<void> | null = null;
 	const flags: Flags & { globals?: string } = JSON.parse(
 			process.env.TESTOISE_FLAGS ?? "{}",
 		),
@@ -330,6 +335,8 @@ export const run = async (
 		keep =
 			formats && (globalThis as any).__minidom ? serve(formats, dir) : () => {};
 	const one = async (path: string): Promise<any> => {
+		// (One process, one set-up: the files a process takes are all of the set-up it was made for.)
+		if (setups.length) await (ready ??= setups[setupOf(path)]!());
 		if (R.hold) {
 			const hold = R.hold;
 			R.hold = null;
@@ -379,6 +386,7 @@ export const run = async (
 		try {
 			const before = counted.calls;
 			await files[file]!();
+			collect(state.root);
 			await runFile(
 				state.root,
 				out,
@@ -399,5 +407,7 @@ export const run = async (
 		out.all = now() - t0;
 		return out;
 	};
+	// (Files of one set-up share a process that has loaded it.)
+	if (setups.length) for (const p of paths) R.envs[p] = `node ${setupOf(p)}`;
 	await zygote(R, paths, one);
 };

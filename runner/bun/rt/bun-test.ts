@@ -2,6 +2,7 @@ import { restoreSpies } from "./mocks";
 
 // What `bun:test` is inside the program: the scheduler's test, describe and hooks; expect, mock and spyOn are Bun's own.
 const B = import.meta.require(["bun", "test"].join(":"));
+(globalThis as any).__testoiseRequire = import.meta.require;
 // `bun test` runs in UTC unless TZ says otherwise, without setting the variable.
 if (!process.env.TZ)
 	import.meta.require(["bun", "jsc"].join(":")).setTimeZone("Etc/UTC");
@@ -25,6 +26,8 @@ export type Block = {
 	skip: boolean;
 	only: boolean;
 	todo: boolean;
+	// Its callback, until the file has loaded.
+	fn?: Fn;
 };
 export type Case = {
 	name: string;
@@ -103,12 +106,24 @@ const addBlock = (mod: Mod, name: any, fn: any) => {
 	b.todo = !!mod.todo;
 	if (mod.only) state.hasOnly = true;
 	was.kids.push(b);
-	if (!fn) return;
-	state.at = b;
-	try {
-		fn();
-	} finally {
-		state.at = was;
+	b.fn = fn;
+};
+// As `bun test` does: a `describe` callback runs after the file has loaded (and so may read what is declared below it),
+// each with its own inner ones before the next.
+export const collect = (b: Block) => {
+	for (const k of b.kids) {
+		if (!("kids" in k)) continue;
+		const fn = k.fn;
+		k.fn = undefined;
+		if (fn) {
+			state.at = k;
+			try {
+				fn();
+			} finally {
+				state.at = state.root;
+			}
+		}
+		collect(k);
 	}
 };
 // printf signs as Bun fills them in from a row, and $name from a row that is an object.
