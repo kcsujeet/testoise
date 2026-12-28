@@ -1,45 +1,27 @@
-// The matchers Bun only has inside its own runner. (A limitation: values are printed by Jest's printer, not in Bun's own format.)
+// The matchers Bun only has inside its own runner.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname } from "node:path";
 import { format, plugins } from "pretty-format";
-import { expect, state } from "./bun-test";
+import { counted, expect, state } from "./bun-test";
 import { framesOf } from "./print";
 
-// Where Bun's printer differs from Jest's: a function's name, Map and Set on lines of their own, a string of several lines.
-const QUIRKS = [
-	{
-		test: (v: any) => typeof v === "function",
-		serialize: (v: any) => `[Function${v.name ? `: ${v.name}` : ""}]`,
-	},
-	{
-		test: (v: any) => v instanceof Map || v instanceof Set,
-		serialize: (
-			v: any,
-			config: any,
-			indentation: string,
-			depth: number,
-			refs: any,
-			printer: any,
-		) => {
-			const inner = indentation + config.indent,
-				items =
-					v instanceof Map
-						? [...v].map(
-								([k, x]) =>
-									`${printer(k, config, inner, depth, refs)} => ${printer(x, config, inner, depth, refs)}`,
-							)
-						: [...v].map((x) => printer(x, config, inner, depth, refs));
-			return `${v instanceof Set ? indentation : ""}\n${v.constructor.name} {${items.map((i) => `\n${inner}${i},`).join("")}${items.length ? "\n" + indentation : ""}}\n`;
-		},
-	},
-	{
-		test: (v: any) => typeof v === "string" && v.includes("\n"),
-		serialize: (v: string, _: any, __: string, depth: number) =>
-			depth ? `\n"${v}"\n` : `"${v}"`,
-	},
-];
+// The text of a Jest or Vitest snapshot: what a file with their header holds, and what Bun also accepts in its own.
+// (React 19 marks its elements by another name, which this pretty-format does not know.)
+const REACT_19 = {
+	test: (v: any) => v?.$$typeof === Symbol.for("react.transitional.element"),
+	serialize: (v: any, ...rest: [any, any, any, any, any]) =>
+		plugins.ReactElement.serialize(
+			{
+				$$typeof: Symbol.for("react.element"),
+				type: v.type,
+				key: v.key,
+				props: v.props,
+			},
+			...rest,
+		),
+};
 const PLUGINS = [
-	...QUIRKS,
+	REACT_19,
 	plugins.ReactTestComponent,
 	plugins.ReactElement,
 	plugins.DOMElement,
@@ -47,18 +29,121 @@ const PLUGINS = [
 	plugins.Immutable,
 	plugins.AsymmetricMatcher,
 ];
-// A file that imports from 'vitest' gets Vitest's snapshots from `bun test`: pretty-format as it stands, and an error
-// that was thrown printed as the value it is, not as its message.
-const VITEST = PLUGINS.slice(QUIRKS.length);
-const print = (v: any) =>
+const jestPrint = (v: any, vitest = false) =>
 	format(v, {
-		plugins: state.likeVitest ? VITEST : PLUGINS,
+		plugins: PLUGINS,
 		escapeString: false,
 		printBasicPrototype: false,
-		escapeRegex: state.likeVitest,
+		printFunctionName: false,
+		escapeRegex: vitest,
 	}).replace(/\r\n|\r/g, "\n");
+// Bun's own text of a value is native code with no way in but a failure message: its diff of the value against a text
+// of two lines prints the value as a snapshot has it.
+const OTHER = "\u0001\n\u0001";
+const bunPrint = (v: any): string => {
+	const calls = counted.calls;
+	try {
+		expect(v).toEqual(OTHER);
+	} catch (e: any) {
+		let text: string = e.message;
+		if (text.split("\n", 1)[0]!.includes("\u001b["))
+			text = text.replace(/\u001b\[[\d;]*m/g, "");
+		const from = text.indexOf('- \u0001"\n'),
+			to = text.lastIndexOf("\n\n- Expected  - 2");
+		if (from >= 0 && to > from)
+			return uncut(
+				text
+					.slice(from + 5, to)
+					.split("\n")
+					.map((l) => l.slice(2))
+					.join("\n"),
+				v,
+			);
+	} finally {
+		counted.calls = calls;
+	}
+	return jestPrint(v); // (a value that is itself `expect.anything()` equals the other text)
+};
+// That diff cuts the middle out of a long line: it is put back from the value's own strings.
+const CUT = /\.\.\. \((\d+) bytes truncated\) \.\.\./;
+const uncut = (text: string, value: unknown) => {
+	if (!CUT.test(text)) return text;
+	const long: string[] = [],
+		seen = new Set<unknown>();
+	const collect = (v: any) => {
+		if (typeof v === "string") {
+			for (const l of v.replace(/\\/g, "\\\\").split(/\r\n|\r|\n/))
+				if (l.length > 200) long.push(l);
+		} else if (v && typeof v === "object" && !seen.has(v)) {
+			seen.add(v);
+			if (typeof v.nodeType === "number") {
+				for (const a of v.attributes ?? []) collect(a.value);
+				collect(v.nodeValue);
+				for (const c of v.childNodes) collect(c);
+			} else
+				for (const x of v instanceof Map || v instanceof Set
+					? v
+					: Object.values(v))
+					collect(x);
+		}
+	};
+	collect(value);
+	const bytes = (s: string) => Buffer.byteLength(s);
+	return text
+		.split("\n")
+		.map((line) => {
+			const cut = CUT.exec(line);
+			if (!cut) return line;
+			const head = line.slice(0, cut.index),
+				tail = line.slice(cut.index + cut[0].length);
+			for (const s of long) {
+				const start = head.indexOf(s.slice(0, 20)),
+					end = tail.lastIndexOf(s.slice(-20)) + 20;
+				if (start < 0 || end < 20) continue;
+				const shown =
+					bytes(s.slice(0, head.length - start)) + bytes(s.slice(-end));
+				if (bytes(s) - shown === Number(cut[1]))
+					return head.slice(0, start) + s + tail.slice(end);
+			}
+			return line;
+		})
+		.join("\n");
+};
+// Which tool's text a snapshot file holds, by its first line. A new one follows the test: `bun test` or Vitest.
+type Kind = "bun" | "jest" | "vitest";
+const HEADERS: Record<Kind, string> = {
+	bun: "// Bun Snapshot v1, https://bun.sh/docs/test/snapshots",
+	jest: "// Jest Snapshot v1, https://jestjs.io/docs/snapshot-testing",
+	vitest: "// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html",
+};
+const kindOf = (text: string): Kind => {
+	const first = text.split("\n", 1)[0]!;
+	if (first.startsWith("// Vitest Snapshot v")) return "vitest";
+	if (first.startsWith("// Jest Snapshot v") && !first.includes("//bun.sh/"))
+		return "jest";
+	return "bun";
+};
+const print = (v: any, kind: Kind) =>
+	kind === "bun" ? bunPrint(v) : jestPrint(v, kind === "vitest");
+// Whether a stored text is this value's: in Bun's own files Jest's text of it passes too.
+const holds = (want: string, got: string, v: any, kind: Kind) =>
+	want === got || (kind === "bun" && want === jestPrint(v));
+// Property matchers stand in the snapshot where the values they matched were.
+const withMatchers = (v: any, m: any): any => {
+	if (
+		!m ||
+		(!Array.isArray(m) && Object.getPrototypeOf(m) !== Object.prototype)
+	)
+		return m;
+	const out: any = Array.isArray(v)
+		? [...v]
+		: Object.assign(Object.create(Object.getPrototypeOf(v)), v);
+	for (const k of Object.keys(m)) out[k] = withMatchers(v[k], m[k]);
+	return out;
+};
 let file = "",
 	known: Record<string, string> | null = null,
+	kind: Kind = "bun",
 	added = 0,
 	tally = { added: 0, passed: 0, failed: 0 };
 export const snapshots = {
@@ -83,7 +168,8 @@ export const snapshots = {
 		mkdirSync(dirname(file), { recursive: true });
 		writeFileSync(
 			file,
-			"// Bun Snapshot v1, https://bun.sh/docs/test/snapshots\n" +
+			HEADERS[kind] +
+				"\n" +
 				Object.entries(known!)
 					.map(([k, v]) => `\nexports[\`${esc(k)}\`] = \`${esc(v)}\`;\n`)
 					.join(""),
@@ -145,12 +231,14 @@ const esc = (s: string) =>
 const load = () => {
 	if (known) return known;
 	known = {};
+	kind = state.likeVitest ? "vitest" : "bun";
 	let text = "";
 	try {
 		text = readFileSync(file, "utf8");
 	} catch {
 		return known;
 	}
+	if (text) kind = kindOf(text);
 	const out: any = {};
 	new Function("exports", text)(out);
 	return (known = out);
@@ -165,6 +253,19 @@ const dedent = (s: string) => {
 		);
 	return lines.map((l) => l.slice(n)).join("\n");
 };
+// The arguments are a hint or a written text, each after property matchers if there are any.
+const after = (a: any, b: any) =>
+	a && typeof a === "object" ? { matchers: a, text: b } : { text: a };
+const matched = (got: any, matchers?: object) => {
+	if (!matchers) return got;
+	const calls = counted.calls;
+	try {
+		expect(got).toMatchObject(matchers);
+	} finally {
+		counted.calls = calls;
+	}
+	return withMatchers(got, matchers);
+};
 expect.extend({
 	toThrowErrorMatchingSnapshot(this: any, got: any, hint?: any) {
 		const t = thrown(this, got);
@@ -178,11 +279,13 @@ expect.extend({
 			? { pass: false, message: () => "the function did not throw" }
 			: inlineSnap(t, want, "toThrowErrorMatchingInlineSnapshot");
 	},
-	toMatchSnapshot(this: any, got: any, hint?: any) {
-		return snap.call(this, got, hint);
+	toMatchSnapshot(this: any, got: any, a?: any, b?: any) {
+		const { matchers, text } = after(a, b);
+		return snap.call(this, matched(got, matchers), text);
 	},
-	toMatchInlineSnapshot(got: any, want?: string) {
-		return inlineSnap(got, want);
+	toMatchInlineSnapshot(got: any, a?: any, b?: any) {
+		const { matchers, text } = after(a, b);
+		return inlineSnap(matched(got, matchers), text);
 	},
 });
 const thrown = (self: any, got: any) => {
@@ -200,7 +303,8 @@ function inlineSnap(
 	want?: string,
 	matcher = "toMatchInlineSnapshot",
 ) {
-	const value = print(got);
+	const k: Kind = state.likeVitest ? "vitest" : "bun",
+		value = print(got, k);
 	if (want === undefined) {
 		const at = framesOf(new Error().stack!)[0];
 		if (!at)
@@ -221,9 +325,10 @@ function inlineSnap(
 		}
 		return { pass: true, message: () => "" };
 	}
-	const w = dedent(want);
-	tally[w === value ? "passed" : "failed"]++;
-	return { pass: w === value, message: () => differs(matcher, w, value) };
+	const w = dedent(want),
+		pass = holds(w, value, got, k);
+	tally[pass ? "passed" : "failed"]++;
+	return { pass, message: () => differs(matcher, w, value) };
 }
 function snap(this: any, got: any, hint?: any) {
 	const c = state.current!,
@@ -233,7 +338,7 @@ function snap(this: any, got: any, hint?: any) {
 	c.counts.set(base, n);
 	const key = `${base} ${n}`,
 		all = load(),
-		value = print(got);
+		value = print(got, kind);
 	// -u writes the file in the order the tests ask.
 	if (update && key in all && !used.has(key)) {
 		const old = all[key]!;
@@ -248,16 +353,20 @@ function snap(this: any, got: any, hint?: any) {
 			message: () =>
 				`snapshot ${key} is new, and new snapshots are not written in CI without --update-snapshots`,
 		};
-	if (!(key in all) || (update && trim(all[key]!) !== value)) {
-		all[key] = value.includes("\n") ? `\n${value}\n` : value;
+	if (!(key in all) || (update && !holds(trim(all[key]!), value, got, kind))) {
+		// (Line breaks around a text of several lines, as each tool writes them: Bun none around a React element.)
+		const own =
+			value.includes("\n") && !(kind === "bun" && got?.$$typeof !== undefined);
+		all[key] = own ? `\n${value}\n` : value;
 		added++;
 		tally.added++;
 		return { pass: true, message: () => "" };
 	}
 	const want = trim(all[key]!);
-	tally[want === value ? "passed" : "failed"]++;
+	const pass = holds(want, value, got, kind);
+	tally[pass ? "passed" : "failed"]++;
 	return {
-		pass: want === value,
+		pass,
 		message: () => differs("toMatchSnapshot", want, value),
 	};
 }
