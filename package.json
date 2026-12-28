@@ -28,8 +28,8 @@
 		"src",
 		"runner",
 		"!runner/tests",
-		"!runner/core/rewind.dylib*",
-		"!runner/core/rewind.so*",
+		"!runner/core/*.dylib*",
+		"!runner/core/*.so*",
 		"README.md",
 		"LICENSE"
 	],

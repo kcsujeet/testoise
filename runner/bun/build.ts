@@ -1,5 +1,6 @@
 // One program: the page, the preloads, the scheduler and every test file, built by Bun as ES modules.
 import {
+	existsSync,
 	mkdirSync,
 	readdirSync,
 	readFileSync,
@@ -232,7 +233,7 @@ export const build = async (
 	out: string,
 	o: { edits: boolean; plain?: boolean },
 	absent = new Set<string>(),
-): Promise<{ mocked: number }> => {
+): Promise<{ mocked: number; inputs: string[] }> => {
 	mkdirSync(out, { recursive: true });
 	const mocked = new Map<string, boolean>(); // module path -> mocked without a factory somewhere
 	const keys = new Map<string, Set<string>>(); // what the factories of a module no loader reads give it
@@ -329,6 +330,7 @@ export const build = async (
 		throw: false,
 		root: cwd,
 		sourcemap: "external",
+		metafile: true,
 		env: "disable",
 		ignoreDCEAnnotations: true,
 		// Without this `expect` prints a DOM element of the bundle only two levels deep, and one with React's fields on it
@@ -603,7 +605,11 @@ export const build = async (
 			);
 		renameSync(out + "/prog.new", out + "/prog");
 	}
-	return { mocked: mocked.size };
+	// Every file the build loaded. (The source map leaves out those without code of their own, as .json and .txt.)
+	const inputs = Object.keys((r as any).metafile.inputs)
+		.map((p) => resolve(cwd, p.replace(/^(raw|mockable|nothing):(wrap:)?/, "")))
+		.filter((p) => !p.startsWith(out) && existsSync(p));
+	return { mocked: mocked.size, inputs };
 };
 
 // Run by cli.ts: what to build comes on stdin, what came of it goes to stdout.

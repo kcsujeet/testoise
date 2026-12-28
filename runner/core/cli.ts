@@ -1,4 +1,4 @@
-// bun cli.ts [--config jest.config.js] [--workers 4 | --copies 4 [--per 1] [--no-hold]] [--out results.json] [--testoise dir] [--cache dir]
+// bun cli.ts [--config jest.config.js] [--workers 4 | --copies 4 [--per 1] [--no-hold]] [--out results.json] [--testoise dir] [--testoise-cache dir]
 //            [--page jsdom|happy-dom] [--rebuild] [--no-aot] [--build-only] [--no-fallback] [--plain-by-source] [--every N] [--shuffle seed] [test path patterns]
 // Two ways to run: --workers: long-lived processes that take one file after another. --copies: one process loads the program and runs the
 // set-up files once, then each test file (or --per files) runs in a fork of it, that many at a time (macOS).
@@ -26,14 +26,17 @@ import {
 import { createRequire } from "module";
 import { cpus } from "os";
 import { basename, dirname, relative, resolve } from "path";
+import { rewind } from "../native";
 import { AGENTS } from "./agents.cjs";
 import { alikeStub } from "./alikestub";
 import { readMods } from "./bundle";
-import { abandoned, keep, ran, takeAlong } from "./called-off";
+import { claim, lock, runDir } from "./cache";
+import { abandoned, calledOff, give, keep, ran, takeAlong } from "./called-off";
 import { compare } from "./compare";
 import { asScript, coreList, emit, LIST, plain, useEdits } from "./emit";
 import { isCI, jestFlags } from "./flags";
 import { freezeStub } from "./freezestub";
+import { fromJest } from "./from-jest";
 import { over, silent, wasStopped, watch } from "./guard";
 import type { Ask } from "./make";
 import { projects } from "./projects";
@@ -75,12 +78,15 @@ const workersFlag = take("--workers"),
 	limit = take("--limit", ""),
 	noHold = flag("--no-hold"),
 	noWarm = flag("--no-warm"),
-	second = take("--node-too"),
+	nodeToo = flag("--node-too"),
+	second =
+		take("--testoise-node") || (nodeToo ? (Bun.which("node") ?? "node") : ""),
 	v8 = flag("--v8"),
-	fallback = !flag("--no-fallback") && !onNode,
+	strict = flag("--no-fallback"),
+	fallback = !strict && !onNode,
 	sourceScan = flag("--plain-by-source");
 const testoiseFlag = take("--testoise"),
-	cacheFlag = take("--cache");
+	cacheFlag = take("--testoise-cache"); // (not --cache: that is a switch of Jest's)
 // --page jsdom or happy-dom: the project's own one instead of our page (otherpage.cjs). Only where each file has a process state of its own.
 const page = take("--page", "testoise");
 // Kept results (README). --reuse runs every file whose result cannot be shown to be what it was; --changed-code what an edit can have changed.
@@ -126,20 +132,20 @@ const stat = (line: string) => {
 	if (process.env.TESTOISE_STATS) process.stderr.write(`${line.trimEnd()}\n`);
 };
 let stopBegun = async () => {};
-// Ends this run with another program's.
-const become = async (cmd: string[]): Promise<never> => {
-	const p = Bun.spawn(cmd, { cwd, stdio: ["inherit", "inherit", "inherit"] });
-	for (const s of ["SIGINT", "SIGTERM", "SIGHUP"] as const)
-		process.on(s, () => p.kill(s));
-	await p.exited;
-	process.exit(p.exitCode ?? 1);
-};
 // The whole run by the project's own Jest, with what it was given.
 const hand = async (why = ""): Promise<never> => {
+	if (calledOff) return new Promise<never>(() => {}); // a killed child is no reason to start another
 	await stopBegun();
+	unlock();
+	if (strict) {
+		process.stderr.write(
+			`testoise cannot run this: ${why || "only Jest does this"}\n`,
+		);
+		process.exit(1);
+	}
 	if (why)
 		process.stderr.write(`testoise: ${why}; running your Jest instead.\n`);
-	return become([Bun.which("node")!, jestBin, ...jestArgs()]);
+	return give([Bun.which("node")!, jestBin, ...jestArgs()]);
 };
 // Anything of ours that breaks (a damaged cache, a fault in this file): the project's Jest gives the answer, and the program is made anew next time.
 // What is kept between runs, so that the next one starts anew: what a damaged cache needs.
@@ -175,7 +181,7 @@ const broke = async (e: any) => {
 for (const k of ["uncaughtException", "unhandledRejection"] as const)
 	process.on(k, broke);
 if (command === "debug")
-	await become([
+	await give([
 		Bun.which("node")!,
 		"--inspect-brk",
 		jestBin,
@@ -193,7 +199,12 @@ if (command === "compare")
 				"--config",
 				config,
 				...(testoiseFlag ? ["--testoise", testoiseFlag] : []),
-				...(cacheFlag ? ["--cache", cacheFlag] : []),
+				...(cacheFlag ? ["--testoise-cache", cacheFlag] : []),
+				"--no-fallback",
+				...(page !== "testoise" ? ["--page", page] : []),
+				...(second ? ["--node-too", "--testoise-node", second] : []),
+				...(copiesFlag ? ["--copies", copiesFlag] : []),
+				...(rebuild ? ["--rebuild"] : []),
 			],
 			jestArgs().slice(2),
 		),
@@ -223,6 +234,12 @@ const base = resolve(
 			"/node_modules/.cache/jest-aot/" +
 			Bun.hash(config + other).toString(36),
 );
+if (!claim(base, !!cacheFlag)) {
+	console.error(
+		`testoise did not make ${base}, and it holds other files: it is not used as a cache`,
+	);
+	process.exit(1);
+}
 // Where they do not apply, the run is an ordinary one, and says so.
 const cannot =
 	reusing && changedOnly
@@ -260,12 +277,22 @@ if (flags.clearCache) {
 }
 const where = { testoise, jest: jestBin, config };
 mkdirSync(dir, { recursive: true });
+const mine = runDir(dir); // this run's own files
+// The patch as it was when this run had looked for edits: another run may write a new one.
+const patchFile = mine + "/patch.cjs";
+let unlock = () => {};
 const settings = (): any =>
 	existsSync(dir + "/settings.json")
 		? JSON.parse(readFileSync(dir + "/settings.json", "utf8"))
 		: { written: {} };
 // What the settings ask for that only Jest itself does.
 const several = (w: any) => w.projects?.length > 1;
+// Whether a run with no test file passes, as Jest decides it (-o and --changedSince with nothing changed do).
+const emptyPasses = () =>
+	!!(flags.passWithNoTests ?? written().passWithNoTests) ||
+	(!paths.length &&
+		!flags.testPathPatterns &&
+		!!(flags.onlyChanged || flags.changedSince !== undefined));
 const unsupported = (w: any) =>
 	[
 		several(w) &&
@@ -690,7 +717,16 @@ const compile = async () => {
 };
 // In most runs nothing was edited: then the program that is there is right. Its parent process starts at once and loads while this one still looks for edits; it starts no
 // test before it hears that there were none. With edits it is stopped, and the launcher starts over with the new program.
-if (!env.TESTOISE_TRUST) await refresh().catch(() => {}); // what fails here fails again in the full build, which says it
+const locked = async <T>(what: () => Promise<T>) => {
+	const held = await lock(dir);
+	unlock = held.free;
+	try {
+		return await what();
+	} finally {
+		unlock();
+	}
+};
+if (!env.TESTOISE_TRUST) await locked(refresh).catch(() => {}); // what fails here fails again in the full build, which says it
 const ahead =
 	!mode &&
 	copies > 0 &&
@@ -701,7 +737,7 @@ const ahead =
 	!noAot &&
 	["stamp.json", "full.aot"].every((f) => existsSync(dir + "/" + f)) &&
 	!["patch.cjs", "hooks.json"].some((f) => existsSync(dir + "/" + f));
-const out_ = dir + "/copies",
+const out_ = mine + "/copies",
 	go = ahead ? `${out_}/go-${process.pid}` : "";
 let begun: ReturnType<typeof begin> | undefined,
 	looked = false;
@@ -745,7 +781,7 @@ const full = async (why: string) => {
 			} = JSON.parse(r.stdout.toString().trimEnd().split("\n").at(-1)!),
 			no = unsupported(w);
 		if (no) throw new Error("no support for " + no);
-		writeFileSync(
+		keep(
 			dir + "/settings.json",
 			JSON.stringify({ written: w, reads: seen, normal, writes }),
 		);
@@ -1030,14 +1066,19 @@ const update = async () => {
 	);
 };
 const built = async () => {
+	unlock = (await lock(dir)).free;
 	try {
 		if (existsSync(dir + "/settings.json") && several(written()))
 			rmSync(dir + "/stamp.json", { force: true });
 		const r = await update();
 		const no = unsupported(written());
 		if (no) await hand("no support for " + no);
+		if (existsSync(dir + "/patch.cjs"))
+			copyFileSync(dir + "/patch.cjs", patchFile);
+		unlock();
 		return r;
 	} catch (e: any) {
+		unlock();
 		if (!fallback) throw e;
 		if (e instanceof SyntaxError) forget();
 		const [first, ...rest] = String(e.message).split("\n");
@@ -1048,6 +1089,8 @@ const built = async () => {
 	}
 };
 if (!ahead && !env.TESTOISE_TRUST) await built(); // trusted: the program was made a moment ago
+if (env.TESTOISE_TRUST && existsSync(dir + "/patch.cjs"))
+	copyFileSync(dir + "/patch.cjs", patchFile);
 if (several(written())) {
 	if (mode)
 		console.error(
@@ -1060,7 +1103,7 @@ if (several(written())) {
 			...(copiesFlag ? ["--copies", copiesFlag] : []),
 			...(rebuild ? ["--rebuild"] : []),
 			...(noAot ? ["--no-aot"] : []),
-			...(second ? ["--node-too", second] : []),
+			...(second ? ["--node-too", "--testoise-node", second] : []),
 			...(other ? ["--page", other] : []),
 		];
 	const parts = await projects(
@@ -1068,6 +1111,7 @@ if (several(written())) {
 		written().projects.length,
 		cwd,
 		dir,
+		mine,
 		async (file, cache, to) => {
 			const p = Bun.spawn(
 				[
@@ -1075,7 +1119,7 @@ if (several(written())) {
 					"--no-install",
 					import.meta.path,
 					...shared,
-					"--cache",
+					"--testoise-cache",
 					cache,
 					"--raw",
 					to,
@@ -1102,10 +1146,9 @@ if (several(written())) {
 		),
 		total = parts!.reduce((n, p) => n + p.total, 0);
 	if (!total && !flags.json) {
-		process.stderr.write(
-			`No tests found, exiting with code ${(flags.passWithNoTests ?? written().passWithNoTests) ? 0 : 1}\n`,
-		);
-		process.exit((flags.passWithNoTests ?? written().passWithNoTests) ? 0 : 1);
+		const code = emptyPasses() ? 0 : 1;
+		process.stderr.write(`No tests found, exiting with code ${code}\n`);
+		process.exit(code);
 	}
 	process.exit(
 		await told({
@@ -1140,7 +1183,7 @@ if (hooks) {
 
 // ---------- run: one process per worker, each with the whole program; files are handed out one at a time, the slowest first.
 const t0 = now(),
-	patch = existsSync(dir + "/patch.cjs");
+	patch = existsSync(patchFile);
 // Which files. A selection that takes Jest's own knowledge (its shards, what a change reaches) is asked of Jest itself.
 const asked = async () => {
 	const p = await ran(
@@ -1163,9 +1206,7 @@ const patterns = flags.findRelatedTests
 let list: string[] = await (async () => {
 	const l: string[] = patch
 		? JSON.parse(
-				readFileSync(dir + "/patch.cjs", "utf8").match(
-					/__R\.tests = (\[.*?\]);/,
-				)![1]!,
+				readFileSync(patchFile, "utf8").match(/__R\.tests = (\[.*?\]);/)![1]!,
 			)
 		: read("ids.json").tests;
 	let got = l;
@@ -1262,7 +1303,7 @@ const settled = (r: any) =>
 			!bail &&
 			!r.tests.some((t: any) => t.error?.includes(READ_ONLY))));
 const bail = flags.bail ?? own.bail,
-	bailFile = bail ? dir + "/bail-" + process.pid : "";
+	bailFile = bail ? mine + "/bail" : "";
 if (bail) {
 	rmSync(bailFile, { force: true });
 	Object.assign(env, {
@@ -1384,17 +1425,9 @@ const taken = (r: any, isPlain: boolean) => {
 		later.push(r.name);
 	} else results.push(r);
 };
-const asOurs = (a: any) => ({
-	name: a.fullName,
-	titles: [...(a.ancestorTitles ?? []), a.title],
-	status: a.status,
-	errors: a.failureMessages,
-	error: a.failureMessages?.[0],
-	ms: a.duration,
-});
 let unusable = false;
 const withJest = async (files: string[]) => {
-	const report = dir + "/stock-" + files.length + "-" + process.pid + ".json";
+	const report = mine + "/stock-" + files.length + ".json";
 	rmSync(report, { force: true });
 	process.stderr.write(
 		`run by the project's Jest: ${files.length} file(s): ${files
@@ -1453,19 +1486,13 @@ const withJest = async (files: string[]) => {
 	};
 	for (const f of said.testResults) {
 		if (!f.assertionResults.length) stock.delete(f.name); // broken for Jest too: not a matter of where it runs
-		results.push({
-			name: f.name,
-			error: f.assertionResults.length ? null : f.message,
-			formatted: f.assertionResults.length ? null : f.message,
-			tests: f.assertionResults.map(asOurs),
-			snap,
-		});
+		results.push({ ...fromJest(f), snap });
 		snap = undefined;
 	}
 };
 // ---------- long-lived workers: one process each, with the whole program; files are handed out one at a time, the slowest first.
 const onNodeToo = async (files: string[]) => {
-	const report = dir + "/node-" + files.length + ".json";
+	const report = mine + "/node-" + files.length + ".json";
 	rmSync(report, { force: true });
 	const exact = files.map(
 		(f) => "^" + f.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "$",
@@ -1479,7 +1506,7 @@ const onNodeToo = async (files: string[]) => {
 			config,
 			"--testoise",
 			testoise,
-			"--cache",
+			"--testoise-cache",
 			dir + "/second",
 			"--no-aot",
 			"--node",
@@ -1562,7 +1589,7 @@ const slot = (i: number, isPlain: boolean, first: string[]) =>
 							i + 1 + +(process.env.TESTOISE_WORKER_ID_FROM ?? 0),
 						),
 						...(onNode ? { TESTOISE_SCRIPTS: dir } : {}),
-						...(patch ? { TESTOISE_PATCH: dir + "/patch.cjs" } : {}),
+						...(patch ? { TESTOISE_PATCH: patchFile } : {}),
 					},
 					stdout: "inherit",
 					stderr: "inherit",
@@ -1680,15 +1707,10 @@ const stats = {
 };
 // The packages many test files use are loaded by the parent, before any test has run. Which ones, the first run of the whole suite finds out.
 const warm = dir + "/warm.json";
-const REWINDER = process.platform === "darwin" ? "/rewind.dylib" : "/rewind.so";
+if (per !== "1") env.TESTOISE_REWIND = "";
 // With one file per copy, a copy is not ended after its file: its memory is put back as it was (rewind.c) and it takes the next one. TESTOISE_REWIND= (empty) switches that off.
-if (
-	copies &&
-	per === "1" &&
-	env.TESTOISE_REWIND === undefined &&
-	existsSync(core + REWINDER)
-)
-	env.TESTOISE_REWIND = core + REWINDER;
+if (copies && per === "1" && env.TESTOISE_REWIND === undefined)
+	env.TESTOISE_REWIND = rewind();
 if (
 	process.platform === "linux" &&
 	env.TESTOISE_REWIND &&
@@ -1798,7 +1820,7 @@ const begin = (files: string[], free: string) => {
 							: packages()
 								? { TESTOISE_USED: "1" }
 								: {}),
-				...(patch ? { TESTOISE_PATCH: dir + "/patch.cjs" } : {}),
+				...(patch ? { TESTOISE_PATCH: patchFile } : {}),
 			},
 			stdout: "inherit",
 			stderr: "inherit",
@@ -1845,7 +1867,7 @@ const parent = async (
 		const why = readFileSync(out + "/reads", "utf8");
 		notes.push(`the set-up reads ${why}: each copy runs it again`);
 		share = false;
-		writeFileSync(dir + "/noshare.json", JSON.stringify(why));
+		keep(dir + "/noshare.json", JSON.stringify(why));
 		return parent(files, free, undefined, retried);
 	}
 	// Loading it started work that a copy would not have (helpers.cjs): the copies load it themselves, from now on.
@@ -1855,18 +1877,18 @@ const parent = async (
 			`${who!.replace(cwd + "/", "")} leaves ${what} at work, which a copy of the program would not have: each copy loads the set-up files itself`,
 		);
 		share = false;
-		writeFileSync(dir + "/noshare.json", JSON.stringify(what));
+		keep(dir + "/noshare.json", JSON.stringify(what));
 		return parent(files, free, undefined, retried);
 	}
 	// One of the libraries started a thread as it was loaded: they stay with the tests that load them.
 	if (p.exitCode === 5) {
-		writeFileSync(dir + "/libs.json", "[]");
+		keep(dir + "/libs.json", "[]");
 		return parent(files, free, undefined, retried);
 	}
 	// What it had learnt about its packages no longer held (R.warm): it has thrown that away.
 	if (p.exitCode === 6) return parent(files, free, undefined, retried);
 	if (existsSync(out + "/libs") && !existsSync(dir + "/libs.json"))
-		writeFileSync(
+		keep(
 			dir + "/libs.json",
 			JSON.stringify([
 				...new Set(
@@ -1884,7 +1906,7 @@ const parent = async (
 			.map((f) => JSON.parse(readFileSync(out + "/" + f, "utf8"))),
 	);
 	if (Object.keys(needs).length)
-		writeFileSync(dir + "/needs.json", JSON.stringify(needs));
+		keep(dir + "/needs.json", JSON.stringify(needs));
 	const seen = new Set<string>();
 	for (const f of readdirSync(out).filter((f) => /^\d+\.json$/.test(f)))
 		for (const l of readFileSync(out + "/" + f, "utf8")
@@ -1911,7 +1933,7 @@ const parent = async (
 				uses.set(id, (uses.get(id) ?? 0) + n);
 	// (also when no file loaded a package: without the file every run would count again, and put nothing back)
 	if (uses.size || readdirSync(out).some((f) => f.endsWith(".used")))
-		writeFileSync(
+		keep(
 			warm,
 			JSON.stringify(
 				[...uses]
@@ -2022,24 +2044,16 @@ if (copies) {
 		early = later.splice(0),
 		free =
 			(plainQueue.length || early.length || beside.length) && copies > 1
-				? dir + "/place-free"
+				? mine + "/place-free"
 				: "";
 	if (free) rmSync(free, { force: true });
 	if (ahead) {
 		if (files.length && (free || !early.length)) begun = begin(files, free);
 		if ((await built()) !== true) {
-			const again = Bun.spawn(
+			await give(
 				[process.execPath, ...process.execArgv, ...process.argv.slice(1)],
-				{
-					cwd,
-					env: { ...process.env, TESTOISE_TRUST: "1" },
-					stdio: ["inherit", "inherit", "inherit"],
-				},
+				{ ...process.env, TESTOISE_TRUST: "1" },
 			);
-			for (const s of ["SIGINT", "SIGTERM", "SIGHUP"] as const)
-				process.on(s, () => again.kill(s)); // a CI job that is called off must not leave the run behind
-			await again.exited;
-			process.exit(again.exitCode ?? 1);
 		}
 		looked = true;
 		if (begun) writeFileSync(go, "");
@@ -2083,8 +2097,8 @@ if (copies) {
 	if (second) {
 		// A file whose same tests fail on Node too stays here from then on: its result is the same (same.json: until anything is edited, or it fails in another way).
 		// Any edit, not only of the test file: once the source is put right, Node may pass what still fails here.
-		const program_ = existsSync(dir + "/patch.cjs")
-			? Bun.hash(readFileSync(dir + "/patch.cjs")).toString(36)
+		const program_ = existsSync(patchFile)
+			? Bun.hash(readFileSync(patchFile)).toString(36)
 			: "";
 		const same: Record<string, [number, string, string]> = existsSync(
 				dir + "/same.json",
@@ -2132,7 +2146,7 @@ if (copies) {
 					lostN(failed.get(f.name), failed.get(f.name) === "")
 			)
 				onSecond.delete(f.name);
-		writeFileSync(dir + "/same.json", JSON.stringify(same));
+		keep(dir + "/same.json", JSON.stringify(same));
 	}
 } else {
 	reporting?.ready();
@@ -2148,8 +2162,8 @@ if (fallback) {
 	remember("plain.json", plainSet);
 }
 if (partsRead.length && !patch && !noAot && !onNode)
-	await quick(dir, partsRead, partsRan);
-if (outside) writeFileSync(dir + "/outside.json", String(outside));
+	await locked(() => quick(dir, partsRead, partsRan));
+if (outside) keep(dir + "/outside.json", String(outside));
 if (second) remember("node.json", onSecond);
 for (const p of [...queue, ...plainQueue])
 	results.push({
@@ -2244,7 +2258,7 @@ stat(
 );
 await hook(hooks?.global.globalTeardown);
 if (!list.length && !kept?.left && !raw) {
-	const pass = flags.passWithNoTests ?? own.passWithNoTests;
+	const pass = emptyPasses();
 	process.stderr.write(`No tests found, exiting with code ${pass ? 0 : 1}\n`);
 	if (!flags.json && !listeners) process.exit(pass ? 0 : 1);
 }

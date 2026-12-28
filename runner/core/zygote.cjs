@@ -475,6 +475,23 @@ module.exports = async (R, files, one) => {
 		if (!alone && R.blame === undefined && helpers.found().length)
 			R.blame = file;
 	};
+	// The system may have no process to give for a moment. Never taken for a copy: the parent would wait for it for ever.
+	const fork = (mine = live) => {
+		for (let i = 1; ; i++) {
+			const pid = c.fork();
+			if (pid >= 0) return pid;
+			if (i === 6) break;
+			Bun.sleepSync(20 * i);
+		}
+		const why = "the system gave no new process (fork failed)";
+		fs.writeFileSync(out + "/setup-error", why);
+		fs.writeSync(2, "testoise: " + why + "\n");
+		for (const pid of mine.keys())
+			try {
+				signal(pid, "SIGKILL");
+			} catch {}
+		c._exit(4);
+	};
 	// Waits for a free place and starts a copy. In the copy it returns what the copy needs, in the parent nothing.
 	const start = (files) => {
 		room();
@@ -509,7 +526,7 @@ module.exports = async (R, files, one) => {
 		}
 		const slot = free.shift(),
 			base = out + "/" + made++,
-			pid = c.fork();
+			pid = fork();
 		if (pid === 0) {
 			become(base, slot);
 			let n = 0;
@@ -657,7 +674,7 @@ module.exports = async (R, files, one) => {
 	const apart = (k) => {
 		linux && linux.note();
 		const base = out + "/set" + k,
-			pid = c.fork();
+			pid = fork();
 		if (pid === 0) {
 			become(base, 1);
 			made = (k + 1) * 1e5;
@@ -716,7 +733,7 @@ module.exports = async (R, files, one) => {
 		};
 		if (linux) linux.note();
 		for (; g < sides.length && !bad; g++) {
-			const pid = c.fork();
+			const pid = fork(running);
 			if (!pid) {
 				child = true;
 				break;

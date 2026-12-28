@@ -170,7 +170,7 @@ for (const c of cases.filter(
 								core + "/cli.ts",
 								"--testoise",
 								testoise,
-								"--cache",
+								"--testoise-cache",
 								join(work, c.name, "cache"),
 								...(c.ours ?? []),
 								...args,

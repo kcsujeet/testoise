@@ -20,6 +20,7 @@
 #include <fcntl.h>
 #include <libproc.h>
 #include <sys/resource.h>
+#include <signal.h>
 #define PAGE 16384ull
 #define MAXR 16384
 #define PIECE 256 // pages
@@ -51,7 +52,7 @@ typedef struct {
   uint64_t ctx[32]; int count, listed; uint32_t pages; Region r[MAXR], old[MAXR];
   uint64_t back, copied, zeroed, unmapped, remapped, asked, worst, snapped, all, asking, copying, full, again, idle, renewed, reopened, dropped, need, parts[4]; uint64_t reusable, compressed, press; int sure, whole, unsure; // sure: no page was given back or put aside since the last rewind, so equal counts mean the same pages; whole: none was put aside, and the engine's own areas give none back (hold), so their counts are right in any case; unsure: a count said that there is more than was found
   uint64_t own[8][2]; int owns, parked; uint32_t images; // parked: threads stopped for good; images: libraries loaded at the snapshot
-  int disp[1 << 12];
+  int disp[1 << 12]; struct sigaction act[NSIG];
   uint8_t mark[1 << 22], piece[1 << 16];
   uint8_t stack[1 << 18] __attribute__((aligned(16)));
 } State;
@@ -150,6 +151,7 @@ int snap(void) {
   mach_vm_address_t place = 0; if (mach_vm_map(TASK, &place, sum + PAGE, 0, VM_FLAGS_ANYWHERE, 0, 0, 0, VM_PROT_NONE, VM_PROT_ALL, VM_INHERIT_NONE)) return -3;
   S->own[S->owns][0] = place; S->own[S->owns++][1] = sum + PAGE;
   for (int i = 0; i < S->count; i++) { Region *r = &S->r[i]; if (r->kind == KEPT) continue; if (r->kind != SHUT) r->total = 0; if (r->kind == EMPTY) continue; r->view = place; place += r->n + PAGE; }
+  for (int i = 1; i < NSIG; i++) sigaction(i, 0, &S->act[i]);
   // Everything this function still writes to the stack or its own data after a view is made is written after the snapshot; it holds nothing the caller needs.
   int k = save(S->ctx); if (k) return k;
   for (int i = 0; i < S->count; i++) { Region *r = &S->r[i]; if (r->kind != USED && r->kind != SHUT) continue; mach_vm_address_t v = r->view; vm_prot_t c, m; if (mach_vm_remap(TASK, &v, r->n, 0, VM_FLAGS_FIXED | VM_FLAGS_OVERWRITE, TASK, r->a, TRUE, &c, &m, VM_INHERIT_NONE)) return -6; }
@@ -246,7 +248,10 @@ static void put(int k) {
     char q[1200]; const char *out = getenv("TESTOISE_RUN_DIR"); int f = -1; if (out) { snprintf(q, sizeof q, "%s/libs", out); f = open(q, O_WRONLY | O_APPEND | O_CREAT, 0644); }
     for (uint32_t i = S->images; f >= 0 && i < _dyld_image_count(); i++) write(f, q, snprintf(q, sizeof q, "%s\n", _dyld_get_image_name(i)));
     end("a library was loaded", 0, 0); }
-  uint64_t t0 = NOW, reusable, compressed; vm(&reusable, &compressed); S->whole = compressed == S->compressed && kept; S->sure = reusable == S->reusable && compressed == S->compressed; S->unsure = 0; S->need = 0;
+  uint64_t t0 = NOW, reusable, compressed; vm(&reusable, &compressed);
+  // What a signal does is kept by the kernel: a handler the file has set would still answer. (Before the pass: what this writes to memory is put back.)
+  for (int i = 1; i < NSIG; i++) { struct sigaction a; if (!sigaction(i, 0, &a) && memcmp(&a, &S->act[i], sizeof a)) sigaction(i, &S->act[i], 0); }
+  S->whole = compressed == S->compressed && kept; S->sure = reusable == S->reusable && compressed == S->compressed; S->unsure = 0; S->need = 0;
   // Machine code the engine wrote lies in memory a thread may only write after saying so (MAP_JIT); putting it back writes there.
   pthread_jit_write_protect_np(0);
   pass();

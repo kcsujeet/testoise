@@ -20,8 +20,9 @@
 #include <stdint.h>
 #include <sys/mman.h>
 #include <unistd.h>
-#define SLOTS 1024
-#define GROUPS 64
+// (Far above what any run asks for. Pages nobody writes to take no memory, and all of it is checked on the way in.)
+#define SLOTS 65536
+#define GROUPS 65536
 #define LEAVE 30 // MB kept free for each copy that has no file yet
 enum { WAITS, SLOW, QUICK }; // state: waits, or was taken from this end
 typedef struct { int32_t need, state, pages, group, _[4]; } File; // need and group are the caller's to write, before board_ready
@@ -45,11 +46,12 @@ static void ring(void) { atomic_fetch_add(&B->bell, 1); WAKE(&B->bell); }
 // Gives the lock back and waits for the next bell.
 static void rest(void) { uint32_t b = atomic_load(&B->bell); unlock(); WAIT(&B->bell, b); }
 // Makes the board; the caller then writes each file's need. 0: could not.
-int32_t *board(int files, int lanes, int budget, int ahead) { size_t n = sizeof(Board) + files * (sizeof(File) + sizeof(Times)); void *a = mmap(0, n, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANON, -1, 0); if (a == MAP_FAILED) return 0;
+static void within(int n, int max) { static const char no[] = "testoise: more copies or projects than the board holds\n"; if (n >= 0 && n < max) return; write(2, no, sizeof no - 1); _exit(97); }
+int32_t *board(int files, int lanes, int budget, int ahead) { within(lanes + ahead, SLOTS); size_t n = sizeof(Board) + files * (sizeof(File) + sizeof(Times)); void *a = mmap(0, n, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANON, -1, 0); if (a == MAP_FAILED) return 0;
   B = a; T = (Times *)(B->f + files); B->files = B->left = B->end = files; B->lanes = lanes; B->budget = budget; B->ahead = ahead; return &B->f[0].need; }
 // The caller has written the needs and the groups: counts what waits in each.
-void board_ready(void) { for (int i = 0; i < B->files; i++) B->waits[B->f[i].group]++; }
-void board_group(int group) { G = group; }
+void board_ready(void) { for (int i = 0; i < B->files; i++) { within(B->f[i].group, GROUPS); B->waits[B->f[i].group]++; } }
+void board_group(int group) { within(group, GROUPS); G = group; }
 int board_waits(int group) { return B->waits[group]; }
 int board_left(void) { return G < 0 ? B->left : B->waits[G]; }
 // Which of the places 1 to `lanes` the file of this slot runs in: the worker's number its tests may ask for.
@@ -74,7 +76,7 @@ static int choose(int *from) { int busy = B->running + B->loading, tight = -1; i
     if (kept < 0 && *from == SLOW && f->need > left && f->need <= B->budget - (B->lanes - 1) * LEAVE) { kept = i; B->held = i + 1; B->mark = B->turns; if (B->budget - f->need < left) left = B->budget - f->need; if (left < room) room = left; if (tight >= 0 && B->f[tight].need > left) tight = -1; } }
   return tight; }
 // The next file for the copy in this slot, or -1 when there are no more. It may load that file now; its tests wait for a place (board_go), which it has at once if one is free.
-int board_take(int slot) { uint64_t ask = NOW;
+int board_take(int slot) { within(slot, SLOTS); uint64_t ask = NOW;
   for (;;) { lock(); if (!board_left()) { unlock(); return -1; }
     int from, k = choose(&from); if (k < 0) { rest(); continue; }
     File *f = &B->f[k]; if (B->held == k + 1) B->held = 0; B->turn[slot] = ++B->turns; f->state = from; B->left--; B->waits[f->group]--; B->used += f->need; B->holds[slot] = k + 1; T[k] = (Times){ ask, NOW, 0, 0, 0, slot }; if (slot > B->slots) B->slots = slot; B->slow += from == SLOW;

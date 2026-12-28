@@ -1,8 +1,9 @@
 // Several projects in one config: each is a program of its own. A config file is made for each, which takes the project's entry out of the
 // original; the launcher runs once per project with `--raw`, and one report (report.cjs) is made of what they all leave.
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, readFileSync, rmSync } from "fs";
 import { dirname, resolve } from "path";
 import { pathToFileURL } from "url";
+import { keep } from "./called-off";
 
 // What a config says for the whole run; a project takes nothing else from outside its own entry.
 const GLOBAL = [
@@ -45,6 +46,7 @@ export const projects = async (
 	count: number,
 	cwd: string,
 	dir: string,
+	own: string,
 	launch: (config: string, cache: string, raw: string) => Promise<number>,
 ) => {
 	const made = `${cwd}/node_modules/.cache/testoise-projects/${Bun.hash(config).toString(36)}`,
@@ -54,9 +56,9 @@ export const projects = async (
 		const file = `${made}/project-${i}.cjs`,
 			text = source(config, i),
 			cache = `${dir}/project-${i}`,
-			raw = `${dir}/project-${i}.json`;
+			raw = `${own}/project-${i}.json`;
 		if (!existsSync(file) || readFileSync(file, "utf8") !== text)
-			writeFileSync(file, text);
+			keep(file, text);
 		rmSync(raw, { force: true });
 		await launch(file, cache, raw);
 		if (!existsSync(raw)) return null;

@@ -29,24 +29,25 @@ const named = first !== undefined && first in LAUNCHERS;
 const kind = named ? (first as Kind) : kindOf();
 const args = named ? rest : process.argv.slice(2);
 // (--dom jsdom or happy-dom: the project's own instead of testoise's. The launcher calls it --page.)
-const dom = args.indexOf("--dom");
-if (dom >= 0) args[dom] = "--page";
-// (The Jest launcher takes the Node.js to use with the flag; here the flag alone means the one on PATH.)
-const node = args.indexOf("--node-too");
-if (kind === "jest" && node >= 0 && !args[node + 1]?.startsWith("/"))
-	args.splice(node + 1, 0, Bun.which("node") ?? "node");
+const dom = args.findIndex((a) => a === "--dom" || a.startsWith("--dom="));
+if (dom >= 0) {
+	if (kind === "bun") {
+		console.error(
+			"testoise: --dom is not for a Bun project: set the DOM in bunfig.toml (test.preload), as for `bun test`.",
+		);
+		process.exit(2);
+	}
+	const name = args[dom]!.split("=")[1];
+	args.splice(dom, 1, "--page", ...(name === undefined ? [] : [name]));
+}
 if (process.platform === "win32") {
 	console.error(
 		"testoise's runner needs macOS or Linux (on Windows: WSL). Its DOM works everywhere.",
 	);
 	process.exit(2);
 }
-// (Each launcher finds the library itself; an empty TESTOISE_REWIND says there is none.)
-if (
-	process.env.TESTOISE_REWIND === undefined &&
-	!rewind((s) => process.stderr.write(s))
-)
-	process.env.TESTOISE_REWIND = "";
+// (An empty TESTOISE_REWIND says there is no library; the launchers then do without.)
+process.env.TESTOISE_REWIND ??= rewind((s) => process.stderr.write(s));
 // (`testoise vitest run …` as in `vitest run …`)
 process.argv.splice(2, Infinity, ...args);
 await import(LAUNCHERS[kind]);

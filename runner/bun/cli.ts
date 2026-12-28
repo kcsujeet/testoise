@@ -1,38 +1,26 @@
 #!/usr/bin/env -S bun --no-env-file --no-install
-import { dlopen } from "bun:ffi";
 import {
 	existsSync,
 	mkdirSync,
 	readdirSync,
 	readFileSync,
 	rmSync,
+	type Stats,
 	statSync,
 	writeFileSync,
 	writeSync,
 } from "node:fs";
-import { join, resolve } from "node:path";
-import { keep, takeAlong } from "../core/called-off";
+import { dirname, join, resolve } from "node:path";
+import { lock, runDir } from "../core/cache";
+import { calledOff, give, keep, takeAlong } from "../core/called-off";
 import { engines } from "../core/engine";
 import { limit, stopped, watch } from "../core/guard";
+import { rewind as library } from "../native";
 import { testFiles } from "./build";
 
 takeAlong();
-/** Another program with this one's input and output; a signal to this process is answered while it runs. */
-const same = async (
-	cmd: string[],
-	env?: Record<string, string | undefined>,
-) => {
-	const p = Bun.spawn(cmd, {
-		env: env ?? process.env,
-		stdio: ["inherit", "inherit", "inherit"],
-	});
-	await p.exited;
-	return p.exitCode ?? 1;
-};
-
 const cwd = process.cwd(),
-	here = import.meta.dir,
-	core = resolve(here, "../core");
+	here = import.meta.dir;
 const t0 = performance.now();
 const argv = process.argv.slice(2);
 // `bun test` reads .env, .env.test and .env.test.local. This has to be started with --no-env-file (its first line does), so
@@ -72,17 +60,15 @@ if (dotenv && !process.env.TESTOISE_CLEAN) {
 			stdout: "pipe",
 		},
 	);
-	process.exit(
-		await same(
-			[
-				process.execPath,
-				"--no-env-file",
-				"--no-install",
-				import.meta.path,
-				...argv,
-			],
-			JSON.parse(r.stdout.toString()),
-		),
+	await give(
+		[
+			process.execPath,
+			"--no-env-file",
+			"--no-install",
+			import.meta.path,
+			...argv,
+		],
+		JSON.parse(r.stdout.toString()),
 	);
 }
 const flags: any = {
@@ -92,32 +78,34 @@ const flags: any = {
 			process.env.REPL_ID === "1"
 		),
 	},
-	filters: string[] = [];
+	filters: string[] = [],
+	filterAt = new Set<number>(); // where they stand: `-t save save` has the word twice
 let rebuild = false,
 	update = false,
 	rerun = 1,
 	config = resolve(cwd, "bunfig.toml");
 const hand = async (why: string): Promise<never> => {
+	if (calledOff) return new Promise<never>(() => {}); // a killed child is no reason to start another
 	process.stderr.write(
 		`testoise: ${why}; running your \`bun test\` instead.\n`,
 	);
 	// (A clean state for every file is what this runner promises: `bun test` gives one only when asked.)
 	const own = argv.some((a) => /^--(isolate|parallel)\b/.test(a));
-	process.exit(
-		await same([
-			process.execPath,
-			"--no-install",
-			"test",
-			...(own ? [] : ["--isolate"]),
-			...argv,
-		]),
-	);
+	return give([
+		process.execPath,
+		"--no-install",
+		"test",
+		...(own ? [] : ["--isolate"]),
+		...argv,
+	]);
 };
 for (let i = 0; i < argv.length; i++) {
 	const [a, ...v] = argv[i]!.split("="),
 		value = () => (v.length ? v.join("=") : argv[++i]!);
-	if (!a!.startsWith("-")) filters.push(argv[i]!);
-	else if (a === "-t" || a === "--test-name-pattern") flags.pattern = value();
+	if (!a!.startsWith("-")) {
+		filters.push(argv[i]!);
+		filterAt.add(i);
+	} else if (a === "-t" || a === "--test-name-pattern") flags.pattern = value();
 	else if (a === "--timeout") flags.timeout = +value();
 	else if (a === "--retry") flags.retry = +value();
 	else if (a === "--rerun-each") rerun = +value();
@@ -207,12 +195,40 @@ const always = before("theirs.json"),
 for (const f of all) if (always[f] === content(f)) stock.add(f);
 const mine = files.filter((f) => !stock.has(f)),
 	theirs = files.filter((f) => stock.has(f));
-// The program is built anew when anything it was made of has changed: its sources, the list of test files, the settings.
+const changers = new Set<string>(
+	(() => {
+		try {
+			return JSON.parse(readFileSync(out + "/changers.json", "utf8"));
+		} catch {
+			return [];
+		}
+	})(),
+);
+// (--bail counts failures file after file: one copy, in the order of the files.)
+if (flags.bail && (theirs.length || mine.some((f) => changers.has(f))))
+	await hand(
+		"--bail with a file that needs `bun test` or runs uncompiled is not supported",
+	);
+// The program is built anew when anything it was made of has changed: its sources, the list of test files, the settings,
+// Bun itself. Of a folder, what it holds that an import could find: a new a.ts wins over a/index.ts.
+const holds = (dir: string) =>
+	readdirSync(dir, { withFileTypes: true })
+		.filter(
+			(e) =>
+				!/^(\.|node_modules$|__snapshots__$)/.test(e.name) &&
+				(e.isDirectory() || /\.([mc]?[jt]sx?|json)$/.test(e.name)),
+		)
+		.map((e) => e.name)
+		.sort()
+		.join("/");
+const bun = `${Bun.version} ${Bun.revision}`;
 const stamp = (paths: string[]) =>
 	paths.map((p) => {
 		try {
-			const s = statSync(p);
-			return `${p} ${s.mtimeMs} ${s.size}`;
+			const s: Stats = statSync(p);
+			return s.isDirectory()
+				? `${p} ${holds(p)}`
+				: `${p} ${s.mtimeMs} ${s.size}`;
 		} catch {
 			return `${p} -`;
 		}
@@ -232,6 +248,7 @@ const current = () => {
 	try {
 		const was = JSON.parse(readFileSync(out + "/inputs.json", "utf8"));
 		return (
+			was.bun === bun &&
 			was.tests === all.join("\n") &&
 			was.stamp.join("\n") === stamp(was.paths).join("\n")
 		);
@@ -239,7 +256,7 @@ const current = () => {
 		return false;
 	}
 };
-if (rebuild || !existsSync(out + "/prog") || !current()) {
+const build = async (free: () => void) => {
 	rmSync(out + "/inputs.json", { force: true });
 	// (In a process of its own: a large suite's build holds gigabytes, which this one would keep while the tests run.)
 	const made = Bun.spawn(
@@ -257,19 +274,25 @@ if (rebuild || !existsSync(out + "/prog") || !current()) {
 		new Response(made.stdout).text(),
 		made.exited,
 	]);
-	if (exit)
+	if (exit) {
+		free();
 		await hand(`the program could not be built (${said.slice(0, 200)})`);
-	const b: { mocked: number } = JSON.parse(said);
-	const sources: string[] = JSON.parse(readFileSync(out + "/main.map", "utf8"))
-		.sources.map((p: string) => resolve(cwd, p))
-		.filter((p: string) => !p.startsWith(out));
+	}
+	const b: { mocked: number; inputs: string[] } = JSON.parse(said);
+	// (and their folders, up to the project's)
+	const folders = new Set<string>();
+	for (const p of b.inputs)
+		if (p.startsWith(cwd + "/") && !p.includes("/node_modules/"))
+			for (let d = dirname(p); d.length >= cwd.length; d = dirname(d))
+				folders.add(d);
 	const paths = [
 		...new Set(
 			[
 				...settings,
 				...preloads,
 				...stock,
-				...sources,
+				...b.inputs,
+				...folders,
 				...readdirSync(here),
 				...readdirSync(here + "/rt"),
 			].map((p) =>
@@ -283,15 +306,28 @@ if (rebuild || !existsSync(out + "/prog") || !current()) {
 	];
 	keep(
 		out + "/inputs.json",
-		JSON.stringify({ tests: all.join("\n"), paths, stamp: stamp(paths) }),
+		JSON.stringify({
+			bun,
+			tests: all.join("\n"),
+			paths,
+			stamp: stamp(paths),
+		}),
 	);
 	if (process.env.TESTOISE_VERBOSE)
 		process.stderr.write(
 			`built ${compiled.length} test files (${b.mocked} mocked modules) in ${((performance.now() - t0) / 1000).toFixed(1)} s\n`,
 		);
+};
+const stale = () => rebuild || !existsSync(out + "/prog") || !current();
+mkdirSync(out, { recursive: true });
+const runFiles = runDir(out); // this run's own: another may be going on in the same project
+if (stale()) {
+	const held = await lock(out);
+	if (stale()) await build(held.free);
+	held.free();
 }
 if (!files.length) await hand("no test file matches");
-const passed = argv.filter((a) => !filters.includes(a) && a !== "--rebuild");
+const passed = argv.filter((a, i) => !filterAt.has(i) && a !== "--rebuild");
 const beside = theirs.length
 	? Bun.spawn(
 			[
@@ -314,35 +350,10 @@ const heard = beside
 			beside.exited,
 		])
 	: null;
-const results = out + "/copies";
+const results = runFiles + "/copies";
 const copies = String(Number(process.env.TESTOISE_COPIES ?? 4));
-const changers = new Set<string>(
-	(() => {
-		try {
-			return JSON.parse(readFileSync(out + "/changers.json", "utf8"));
-		} catch {
-			return [];
-		}
-	})(),
-);
-// (--bail counts failures file after file: one copy, in the order of the files.)
-if (flags.bail && (theirs.length || mine.some((f) => changers.has(f))))
-	await hand(
-		"--bail with a file that needs `bun test` or runs uncompiled is not supported",
-	);
-// The library that puts a copy's memory back. Where the system refuses it (Linux before 6.7), every file gets a copy of its own.
-const library =
-	process.env.TESTOISE_REWIND ??
-	core + (process.platform === "linux" ? "/rewind.so" : "/rewind.dylib");
-const rewind =
-	process.platform === "linux" &&
-	library &&
-	!(
-		existsSync(library) &&
-		dlopen(library, { able: { args: [], returns: "i32" } }).symbols.able()
-	)
-		? ""
-		: library;
+// The library that puts a copy's memory back. "": none here, and every file gets a copy of its own.
+const rewind = process.env.TESTOISE_REWIND ?? library();
 const env: any = {
 	NODE_ENV: "test",
 	...process.env,
@@ -464,13 +475,13 @@ const plain = runs.filter((f) => changers.has(fileOf(f)) || picked.has(f));
 const fast = runs.filter((f) => !plain.includes(f));
 let [code] = await Promise.all([
 	part(fast, results, compiledToo),
-	part(plain, out + "/plain", uncompiled),
+	part(plain, runFiles + "/plain", uncompiled),
 ]);
 const again = fast.filter((f, i) => FIXED.test(text(results, i, 2)));
 if (again.length && flags.bail)
 	await hand("--bail with a file that runs uncompiled is not supported");
 if (again.length) {
-	await part(again, out + "/again", uncompiled);
+	await part(again, runFiles + "/again", uncompiled);
 	keep(
 		out + "/changers.json",
 		JSON.stringify([...new Set([...changers, ...again.map(fileOf)])]),
@@ -489,7 +500,7 @@ const back = runs.filter((f) => {
 		`${r.pass} ${r.fail} ${r.skip} ${r.todo}`,
 	);
 });
-await part(back, out + "/back", compiledToo);
+await part(back, runFiles + "/back", compiledToo);
 choice.save();
 const sum = {
 		pass: 0,

@@ -1,6 +1,22 @@
 // What the copies (zygote.cjs) need from the system, for Linux: the same names as macOS's own, so that zygote.cjs reads the same on both.
 // A fork shares its parent's event queue (epoll), wake-up counters (eventfd) and timers (timerfd): what one arms or empties, the other sees. Bun's loop needs its own
 // under the same numbers. The kernel says in /proc/self/fdinfo what a queue watches, so note() writes that down in the parent and remake() builds it anew in the copy.
+// The open descriptors as a folder lists them, without the one that read the list: taken for one the process had, the first
+// descriptor a file left open would take its number and never be closed.
+const listed = (dir = "/proc/self/fd") => {
+	const fs = require("node:fs");
+	return fs
+		.readdirSync(dir)
+		.map(Number)
+		.filter((fd) => {
+			try {
+				fs.fstatSync(fd);
+				return true;
+			} catch (e) {
+				return e.code !== "EBADF";
+			}
+		});
+};
 module.exports = () => {
 	const { dlopen, ptr } = require("bun:ffi"),
 		fs = require("node:fs"),
@@ -31,7 +47,7 @@ module.exports = () => {
 		CLOEXEC = 0o2000000,
 		NONBLOCK = 0o4000,
 		wide = process.arch === "x64" ? 4 : 8; // struct epoll_event is packed on x64 only
-	const open = () => fs.readdirSync("/proc/self/fd").map(Number);
+	const open = () => listed();
 	let noted = [];
 	// The engine keeps its machine code (and room for WebAssembly) out of forks: a copy that ran code its parent had compiled would fall into a hole.
 	const DOFORK = 11,
@@ -126,3 +142,4 @@ module.exports = () => {
 		},
 	};
 };
+module.exports.listed = listed;

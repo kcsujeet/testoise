@@ -23,6 +23,8 @@ export const compare = async (
 		const said = await new Response(p.stderr).text();
 		await p.exited;
 		let report: any;
+		const cannot = said.match(/^testoise cannot run this: .*$/m)?.[0];
+		if (cannot) throw new Error(cannot);
 		try {
 			report = JSON.parse(readFileSync(`${dir}/${who}.json`, "utf8"));
 		} catch {
@@ -51,13 +53,15 @@ export const compare = async (
 		);
 		return tests;
 	};
-	const a = await side("jest", [
+	let a: Map<string, string>, b: Map<string, string>;
+	try {
+		a = await side("jest", [
 			...jest,
 			...args,
 			"--ci",
 			"--json",
 			`--outputFile=${dir}/jest.json`,
-		]),
+		]);
 		b = await side("testoise", [
 			...ours,
 			...args,
@@ -65,6 +69,11 @@ export const compare = async (
 			"--json",
 			`--outputFile=${dir}/testoise.json`,
 		]);
+	} catch (e: any) {
+		console.error(e.message);
+		rmSync(dir, { recursive: true, force: true });
+		return 1;
+	}
 	const differ = [...new Set([...a.keys(), ...b.keys()])]
 		.sort()
 		.filter((k) => a.get(k) !== b.get(k));

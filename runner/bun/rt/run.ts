@@ -379,6 +379,9 @@ export const run = async (
 				out,
 				flags.bail ? { ...flags, bail: flags.bail - before_ } : flags,
 			);
+			// (A rejection nobody caught is told once the loop has turned: without this one left by the last test, an `afterAll`
+			// or the file itself was lost, and the run ended with 0.)
+			await new Promise((ok) => realImmediate(ok));
 			for (const e of strays.splice(0)) unhandled(e);
 			snapshots.save();
 			out.calls = counted.calls - before;

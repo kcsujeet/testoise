@@ -89,7 +89,8 @@ export const jestFlags = (argv: string[]) => {
 			paths.push(a);
 			continue;
 		}
-		const eq = a.indexOf("="),
+		// (`-tfoo=bar` is -t with "foo=bar", as Jest reads it.)
+		const eq = a[1] !== "-" && a[2] !== "=" ? -1 : a.indexOf("="),
 			head = eq < 0 ? a : a.slice(0, eq);
 		let name = head.startsWith("--")
 				? head.slice(2).replace(/-([a-z])/g, (_, c) => c.toUpperCase())
@@ -98,8 +99,8 @@ export const jestFlags = (argv: string[]) => {
 			on = true;
 		if (!head.startsWith("--") && head.length > 2) {
 			name = SHORT[head[1]!] ?? head;
-			value = head.slice(2);
-		} // -w4, -i
+			value = a.slice(2);
+		} // -w4, -tname
 		if (/^no[A-Z]/.test(name) && name !== "noStackTrace") {
 			name = name[2]!.toLowerCase() + name.slice(3);
 			on = false;
@@ -116,10 +117,19 @@ export const jestFlags = (argv: string[]) => {
 					: value === "false"
 						? false
 						: +value || true;
-		else if (name === "testPathPattern" || name === "testPathPatterns")
-			(jest.testPathPatterns ??= []).push(next()!);
-		else if (name === "reporters") (jest.reporters ??= []).push(next()!);
-		else if (BOOL.includes(name)) (jest as any)[name] = on;
+		else if (
+			name === "testPathPattern" ||
+			name === "testPathPatterns" ||
+			name === "reporters"
+		) {
+			// (Arrays to Jest: every word up to the next flag is one more.)
+			const list = (jest[
+				name === "reporters" ? "reporters" : "testPathPatterns"
+			] ??= []);
+			list.push(next()!);
+			while (argv[i + 1] !== undefined && argv[i + 1]![0] !== "-")
+				list.push(argv[++i]!);
+		} else if (BOOL.includes(name)) (jest as any)[name] = on;
 		else if (name === "testTimeout") jest.testTimeout = +next()!;
 		else if (VALUE.includes(name)) (jest as any)[name] = next();
 		else if (EITHER.includes(name)) {

@@ -13,6 +13,7 @@ import {
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { takeAlong } from "../core/called-off"; // first: the programs started from here are told who started them
+import { rewind } from "../native";
 
 const argv = process.argv.slice(2),
 	here = import.meta.dir,
@@ -270,9 +271,7 @@ const env: Record<string, string> = {
 for (const name of unasked) env[name] = "1";
 if (cli.config) env.TESTOISE_CONFIG = cli.config;
 if (cli.root) env.TESTOISE_ROOT = cli.root;
-env.TESTOISE_REWIND =
-	process.env.TESTOISE_REWIND ??
-	`${home}/core/rewind.${process.platform === "linux" ? "so" : "dylib"}`;
+env.TESTOISE_REWIND = process.env.TESTOISE_REWIND ?? rewind();
 env.BUN_JSC_forceRAMSize ??= "500000000";
 // A function left out of a stack by a tail call is often the test itself. (Compiled code ignores this; a file run uncompiled does not.)
 env.BUN_JSC_useTailCalls ??= "0";
