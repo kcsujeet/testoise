@@ -187,6 +187,12 @@ const COUNTER =
 const WARNED =
 	/(?<![.\w$])(did(?:Warn|Issue)\w*|\w*[wW]arnedA?\w*|ownerHas\w+Warning|specialPropKeyWarningShown) = (!0|!1|true|false|null|\{[^{}]*\}|new (?:Set|Map)\(\))/g;
 export const restartable = (path: string, source: string) => {
+	// It collects the themes of every file that makes one, up to 25: the project's own files make theirs anew for each test file.
+	if (/\/@ant-design\/cssinjs\/lib\/theme\/createTheme\.js$/.test(path))
+		return source.replace(
+			"const cacheThemes = new",
+			'Object.defineProperty(exports, "__restart", { value: () => { cacheThemes.cache = new Map(); cacheThemes.keys = []; } });\nconst cacheThemes = new',
+		);
 	if (
 		!/\/react(-dom)?\/cjs\/react(-dom|-dom-client|-jsx-runtime|-jsx-dev-runtime)?\.development\.js$/.test(
 			path,

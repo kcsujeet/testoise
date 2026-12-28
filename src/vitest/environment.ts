@@ -66,6 +66,16 @@ const editPackages = (speedEdits: boolean) => {
 			const loaded = next(url, context);
 			if (url.includes("/node_modules/"))
 				shared[LOADED] = (shared[LOADED] ?? 0) + 1;
+			// Vue's test utilities refuse to be told twice to unmount after each test: each file may tell them.
+			if (/\/@vue\/test-utils\//.test(url)) {
+				const text = String(loaded.source ?? "");
+				return text.includes("function disableAutoUnmount(")
+					? {
+							...loaded,
+							source: `${text}\n;(process[Symbol.for("testoise.restart")] ??= new Set()).add(disableAutoUnmount);`,
+						}
+					: loaded;
+			}
 			if (!/^file:.*\/(react|react-dom|@emotion)\//.test(url)) return loaded;
 			const from = fileURLToPath(url),
 				before = (loaded.source ?? fs.readFileSync(from)).toString();

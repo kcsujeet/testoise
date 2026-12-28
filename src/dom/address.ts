@@ -251,9 +251,6 @@ const named: Record<string, string> = {
 	gt: ">",
 	quot: '"',
 	apos: "'",
-	nbsp: "\u00a0",
-	copy: "\u00a9",
-	reg: "\u00ae",
 	trade: "\u2122",
 	hellip: "\u2026",
 	mdash: "\u2014",
@@ -263,27 +260,24 @@ const named: Record<string, string> = {
 	ldquo: "\u201c",
 	rdquo: "\u201d",
 	bull: "\u2022",
-	middot: "\u00b7",
-	times: "\u00d7",
-	laquo: "\u00ab",
-	raquo: "\u00bb",
 	euro: "\u20ac",
-	pound: "\u00a3",
-	yen: "\u00a5",
-	cent: "\u00a2",
-	deg: "\u00b0",
 	larr: "\u2190",
 	rarr: "\u2192",
 	uarr: "\u2191",
 	darr: "\u2193",
 	check: "\u2713",
-	shy: "\u00ad",
 	ensp: "\u2002",
 	emsp: "\u2003",
 	thinsp: "\u2009",
 	zwnj: "\u200c",
 	zwj: "\u200d",
 };
+// The names of the characters from U+00A0 to U+00FF, in order.
+"nbsp iexcl cent pound curren yen brvbar sect uml copy ordf laquo not shy reg macr deg plusmn sup2 sup3 acute micro para middot cedil sup1 ordm raquo frac14 frac12 frac34 iquest Agrave Aacute Acirc Atilde Auml Aring AElig Ccedil Egrave Eacute Ecirc Euml Igrave Iacute Icirc Iuml ETH Ntilde Ograve Oacute Ocirc Otilde Ouml times Oslash Ugrave Uacute Ucirc Uuml Yacute THORN szlig agrave aacute acirc atilde auml aring aelig ccedil egrave eacute ecirc euml igrave iacute icirc iuml eth ntilde ograve oacute ocirc otilde ouml divide oslash ugrave uacute ucirc uuml yacute thorn yuml"
+	.split(" ")
+	.forEach((n, i) => {
+		named[n] = String.fromCharCode(0xa0 + i);
+	});
 const decode = (s: string) =>
 	s.includes("&")
 		? s.replace(

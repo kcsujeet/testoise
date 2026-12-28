@@ -58,6 +58,9 @@ const settingsOf = (src: string) => {
 // `@scope/` or `name/`: a setting often lands in a package's own helper package.
 const family = (p: string) =>
 	/.*\/node_modules\/(@[^/]+\/|[^/]+\/)/.exec(p)?.[1];
+// The folder a package is installed in.
+const folder = (p: string) =>
+	/.*\/node_modules\/(?:@[^/]+\/)?[^/]+\//.exec(p)?.[0];
 class Module_ {
 	children: any[];
 	exports: any;
@@ -135,6 +138,9 @@ class Store {
 						seen.add(d);
 						todo.push(d);
 					}
+			// Its other files too, though it does not load them itself: a plugin of dayjs remembers that it was installed.
+			const home = folder(p);
+			for (const f of this.kept.keys()) if (folder(f) === home) seen.add(f);
 			for (const f of seen) {
 				this.drop(f);
 				this.kept.delete(f);

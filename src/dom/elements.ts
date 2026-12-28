@@ -8,6 +8,7 @@ const old = g.jsdom.window;
 const oldDoc = old.document;
 export const HTML = "http://www.w3.org/1999/xhtml";
 const SVG = "http://www.w3.org/2000/svg";
+const MATHML = "http://www.w3.org/1998/Math/MathML";
 let version = 0;
 let observing = 0;
 
@@ -1580,10 +1581,10 @@ class Style_ {
 			const i = part.indexOf(":");
 			if (i > 0) {
 				const v = part.slice(i + 1).trim();
-				const imp = /!important$/.test(v);
+				const imp = /!\s*important$/i.test(v);
 				this._set(
 					part.slice(0, i).trim(),
-					v.replace(/\s*!important$/, ""),
+					v.replace(/\s*!\s*important$/i, ""),
 					imp,
 				);
 			}
@@ -4165,14 +4166,26 @@ const setInner = (e: any, h: any) => {
 		return;
 	}
 	const t = oldDoc.createElement("template");
-	t.innerHTML = h;
+	// Inside SVG and MathML what is written belongs to that namespace, except in the places that hold HTML again.
+	const space =
+		e.namespaceURI === SVG && !/^(foreignObject|desc|title)$/.test(e.localName)
+			? "svg"
+			: e.namespaceURI === MATHML && !/^(m[ionst]|mtext)$/.test(e.localName)
+				? "math"
+				: undefined;
+	t.innerHTML = space ? `<${space}>${h}</${space}>` : h;
+	const from = space ? t.content.childNodes[0] : t.content;
 	const into = e.localName === "template" ? e.content : e;
 	// Inside an element these three tags are passed over, as a browser does; what is in them stays.
 	const parsed =
 		e.localName !== "html" && /<(html|head|body)[\s/>]/i.test(h)
-			? withoutPageTags(t.content.childNodes)
-			: t.content.childNodes;
-	for (const c of parsed) into.appendChild(convert(c));
+			? withoutPageTags(from.childNodes)
+			: from.childNodes;
+	for (const c of parsed) {
+		const n = into.appendChild(convert(c));
+		// A defined tag becomes its element right away, on the page or not; a template's content stays as written.
+		if (custom && into === e) custom.created(n);
+	}
 };
 // What is written into <html> always makes a head and a body, even from nothing.
 const setRoot = (e: any, h: string) => {
@@ -5682,6 +5695,19 @@ const putBack = (had: typeof own, was: NonNullable<typeof asNew>) => {
 // Only the language's own objects: where the test runner shares them, a changed Array would break the runner itself.
 g.__freshLanguage = () =>
 	asNew && putBack(own.slice(language[0]), asNew.slice(language[1]));
+// A property defined on one of these without `configurable` would stay for every later file: a page of a file's own
+// would have taken it along. `configurable: undefined` counts as not said, `false` as said.
+const keepRemovable = (shared: unknown[]) => {
+	const theirs = new Set(shared),
+		define = Object.defineProperty;
+	const removable = (o: any, k: PropertyKey, d: PropertyDescriptor) => {
+		if (!theirs.has(o) || d?.configurable !== undefined) return false;
+		const now = Object.getOwnPropertyDescriptor(o, k);
+		return now ? now.configurable && "configurable" in d : true;
+	};
+	Object.defineProperty = <T>(o: T, k: PropertyKey, d: PropertyDescriptor) =>
+		define(o, k, removable(o, k, d) ? { ...d, configurable: true } : d);
+};
 g.__fresh = () => {
 	g.__freshCustom?.();
 	g.__freshNavigator?.();
@@ -5708,6 +5734,11 @@ g.__fresh = () => {
 					if (d?.configurable) asNew!.push([o, k, d]);
 				}
 			};
+		keepRemovable(
+			[g.navigator, g.history, g.location, g.performance].concat(
+				Object.values(names).map((C: any) => C?.prototype),
+			),
+		);
 		note(g, all);
 		note(g.navigator);
 		if (g.Navigator) note(g.Navigator.prototype);
@@ -5746,9 +5777,18 @@ g.__fresh = () => {
 	const who = from;
 	from = null;
 	for (const c of [...document_.childNodes]) c.remove();
-	for (const e of home!) {
+	for (const [i, e] of home!.entries()) {
 		for (const c of [...e.childNodes]) c.remove();
 		const n: any = make(e.localName);
+		// What a file defined for good can't be taken off: that one is replaced.
+		if (
+			Reflect.ownKeys(e).some(
+				(k) => !Object.getOwnPropertyDescriptor(e, k)!.configurable,
+			)
+		) {
+			home![i] = n;
+			continue;
+		}
 		for (const k of Reflect.ownKeys(e)) if (!Object.hasOwn(n, k)) delete e[k];
 		for (const k of Reflect.ownKeys(n)) e[k] = n[k];
 	}

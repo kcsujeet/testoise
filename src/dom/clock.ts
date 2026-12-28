@@ -206,24 +206,29 @@ const start = () => {
 				spent += wait;
 			}
 			quiet = 0;
+			// As in Node, promises settle between two timers that are due together.
 			const at = now();
-			try {
-				while (late.length && late[0]!.due <= at) {
-					const h = late.shift()!,
-						f = h.f;
-					if (h.every) {
-						h.at = real();
-						h.due = Math.ceil(at + h.ms);
-						put(h);
-					} else {
-						h.f = null;
-						byId.delete(h.id);
-					}
-					f(...h.a);
+			const fire = () => {
+				const h = late[0];
+				if (!h || h.due > at) return void si(look);
+				late.shift();
+				const f = h.f;
+				if (h.every) {
+					h.at = real();
+					h.due = Math.ceil(at + h.ms);
+					put(h);
+				} else {
+					h.f = null;
+					byId.delete(h.id);
 				}
-			} finally {
-				si(look);
-			}
+				try {
+					f(...h.a);
+				} finally {
+					if (late[0] && late[0].due <= at) soon(fire);
+					else si(look);
+				}
+			};
+			fire();
 		};
 		let resting: any = null;
 		const rest = (ms: number) => {

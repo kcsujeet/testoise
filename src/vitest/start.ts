@@ -2,6 +2,7 @@
 import Module from "node:module";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, beforeEach, chai, expect, vi } from "vitest";
+import { giving, type Holds } from "./given.js";
 
 const g = globalThis as any;
 const HOOKS = ["beforeAll", "beforeEach", "afterEach", "afterAll"];
@@ -14,6 +15,8 @@ type Kept = {
 	packages: Map<object, Map<PropertyKey, PropertyDescriptor>>;
 	// Takes back what the last file gave to `expect`.
 	undo: (() => void)[];
+	// Which giving each of its names holds now.
+	holds: Holds;
 	// The last file's share of it, set aside as it ended.
 	due: (() => void)[];
 	argv: string[];
@@ -27,6 +30,7 @@ const kept: Kept = (shared[Symbol.for("testoise.kept")] ??= {
 	hooks: new Map(),
 	packages: new Map(),
 	undo: [],
+	holds: new WeakMap(),
 	due: [],
 	argv: [...process.argv],
 	listeners: new Map(),
@@ -101,6 +105,8 @@ const putBack = (o: any, was: Map<PropertyKey, PropertyDescriptor>) => {
 	}
 };
 
+const give = giving(kept.holds, kept.undo);
+
 // What a file gives to `expect` goes with the file. What an installed package gives it as it loads stays: that happens once.
 const its = expect as any,
 	gifts: Record<string, (gift: any) => any> = {
@@ -112,13 +118,7 @@ const its = expect as any,
 				g[Symbol.for("$$jest-matchers-object")].matchers,
 				g[Symbol.for("asymmetric-matchers-object")],
 			])
-				for (const k of Object.keys(matchers)) {
-					const was = Object.getOwnPropertyDescriptor(o, k);
-					kept.undo.push(() => {
-						if (was) Object.defineProperty(o, k, was);
-						else delete o[k];
-					});
-				}
+				give(o, Object.keys(matchers));
 			return matchers;
 		},
 		addEqualityTesters(testers) {
@@ -140,8 +140,12 @@ const its = expect as any,
 		},
 		setState(state) {
 			const all = its.getState();
-			for (const k of Object.keys(state))
-				if (!(k in all)) kept.undo.push(() => delete all[k]);
+			give(
+				all,
+				Object.keys(state).filter(
+					(k) => !(k in all) || kept.holds.get(all)?.has(k),
+				),
+			);
 			return state;
 		},
 	};

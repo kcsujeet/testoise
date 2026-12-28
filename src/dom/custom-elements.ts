@@ -112,6 +112,9 @@ const custom = {
 		}
 	},
 	upgrade,
+	created(n: any) {
+		each(n, upgrade);
+	},
 	connected(n: any) {
 		if (n.nodeType !== 1 || !n.isConnected) return;
 		each(n, (e) => {
