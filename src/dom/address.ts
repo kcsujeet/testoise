@@ -772,31 +772,41 @@ let shown = -1e9,
 	asked = new Map<number, any>();
 const later = (f: any, ms: number) =>
 	((globalThis as any).__pageTimeout ?? setTimeout)(f, ms);
+// Frames are the screen's: they are timed on the page's own clock, as jsdom times them on Node's. A test's fake timers
+// put their own `performance.now` in place, which starts near zero: a frame asked for before them would be seconds away.
+const time = (): number => (globalThis as any).__now?.() ?? performance.now();
 // There is no screen to wait for, so a frame comes as soon as the running code is done. Frames asked for by a frame
 // come at once a few times (an entry animation that is skipped needs two), then at a screen's pace, so that an
 // animation that never ends does not keep the processor busy.
 const QUICK_FRAMES = 4,
-	TURNS = 3,
 	// As jsdom's: 1000 / 60, which its timer rounds up.
-	FRAME = 17;
+	FRAME = 17,
+	// What the clock takes a short wait to be over after, while there is work: a third of its time.
+	FASTER = 3,
+	// Rounds of zero timers that can run before a frame: the one waiting, and what those ask for.
+	ROUNDS = 2;
 let nested = 0,
-	turns = 0,
-	due = 0;
+	rounds = 0,
+	due = 0,
+	// Zero timers set before this moment of the real clock were set before the frame's time came.
+	ahead = 0;
 const paint = () => {
 	if (!asked.size) return;
-	// What is due before the frame would be comes first, also when it was asked for later. Behind work that keeps asking for more,
-	// a frame waits a few turns only: a click by user-event is a row of zero timers, and in a slower DOM a frame falls inside it.
-	const left = Math.max(0, due - performance.now()),
-		before = (globalThis as any).__dueWithin?.(left);
-	if (before && (before === "now" || !left)) {
-		// (one of a long loop has waited already)
-		if (nested <= QUICK_FRAMES && ++turns < TURNS) return void later(paint, 0);
-	} else if (before) return void later(paint, left);
+	// The order on jsdom: a frame is a timer on Node's own clock. What was set before its time came runs first, what is
+	// set after waits behind it. A step of a test takes long there, so a frame falls inside a row of them (a click by
+	// user-event is such a row). Here the steps are quick: a frame's time has come after a third of it, as for every
+	// short wait, or after two rounds of zero timers, whichever is first.
+	const g = globalThis as any;
+	if (nested <= QUICK_FRAMES && rounds++ < ROUNDS && g.__queuedBefore?.(ahead))
+		return void later(paint, 0);
+	const left = Math.max(0, due - time());
+	// A longer timer that is due before the frame comes first, also when it was set after the frame was asked for.
+	if (g.__dueBy?.(due)) return void later(paint, left);
 	// The clock comes along, so that what is asked for next is counted from this frame.
-	if (left > 0) (globalThis as any).__skip?.(left);
+	if (left > 0) g.__skip?.(left);
 	const all = asked;
 	asked = new Map();
-	shown = performance.now();
+	shown = time();
 	painting = true;
 	try {
 		for (const [id, f] of all) {
@@ -815,13 +825,12 @@ const paint = () => {
 define("requestAnimationFrame", (f: any) => {
 	asked.set(++frameId, f);
 	if (asked.size === 1) {
+		const g = globalThis as any;
 		nested = painting ? nested + 1 : 0;
-		turns = 0;
-		due = performance.now() + FRAME;
-		later(
-			paint,
-			nested > QUICK_FRAMES || (globalThis as any).__realTime ? FRAME : 0,
-		);
+		rounds = 0;
+		due = time() + FRAME;
+		ahead = (g.__realNow?.() ?? 0) + (g.__realTime ? FRAME : FRAME / FASTER);
+		later(paint, nested > QUICK_FRAMES || g.__realTime ? FRAME : 0);
 	}
 	return frameId;
 });
@@ -832,7 +841,7 @@ define("cancelAnimationFrame", (id: any) => {
 	asked = new Map();
 	painting = false;
 	shown = -1e9;
-	due = 0;
+	due = ahead = 0;
 };
 
 // ---------- small browser parts that need no page

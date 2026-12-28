@@ -1,6 +1,23 @@
-import { expect, it } from "@jest/globals";
+import { expect, it, jest } from "@jest/globals";
 
 const frame = () => new Promise((done) => requestAnimationFrame(done));
+const work = (ms: number) => {
+	const end = process.hrtime.bigint() + BigInt(ms * 1e6);
+	while (process.hrtime.bigint() < end);
+};
+
+it("draws a waiting frame when the test's fake timers have taken the clock", async () => {
+	let drawn = false;
+	requestAnimationFrame(() => {
+		drawn = true;
+	});
+	const later = setTimeout;
+	jest.useFakeTimers();
+	// Real time, as a test waits for work that the fake timers do not hold.
+	await new Promise((done) => later(done, 100));
+	jest.useRealTimers();
+	expect(drawn).toBe(true);
+});
 
 it("runs a timer before a frame that would come later", async () => {
 	const order: string[] = [];
@@ -23,11 +40,28 @@ it("runs zero timers that ask for more before a frame", async () => {
 
 it("draws a frame inside a long row of zero timers, as a click by user-event is", async () => {
 	let drawn = false;
-	requestAnimationFrame(() => {
+	const id = requestAnimationFrame(() => {
 		drawn = true;
 	});
-	for (let i = 0; i < 5; i++) await new Promise((done) => setTimeout(done, 0));
+	// Each step of a click takes time, so the row as a whole outlasts a frame.
+	for (let i = 0; i < 8; i++) {
+		work(4);
+		await new Promise((done) => setTimeout(done, 0));
+	}
+	// A frame left waiting would be the next test's first.
+	cancelAnimationFrame(id);
 	expect(drawn).toBe(true);
+});
+
+it("draws a frame whose time has come before a timer set after that", async () => {
+	const order: string[] = [];
+	const drawn = frame().then(() => order.push("frame"));
+	work(20);
+	const later = new Promise((done) => setTimeout(done, 0)).then(() =>
+		order.push("timer"),
+	);
+	await Promise.all([drawn, later]);
+	expect(order).toEqual(["frame", "timer"]);
 });
 
 it("counts two frames as two frames", async () => {

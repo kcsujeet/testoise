@@ -250,12 +250,18 @@ const start = () => {
 		g.__testStart = () => {
 			spent = 0;
 		};
-		// Is a timer due within so many ms, or even now?
-		g.__dueWithin = (ms: number) =>
-			!g.__fakeClock &&
-			(q.some((h) => h.f)
-				? "now"
-				: late.length > 0 && late[0]!.due <= now() + ms);
+		// The page's own time, which a test's fake timers cannot replace or set back: frames are counted on it.
+		g.__now = now;
+		g.__realNow = real;
+		// Is a zero timer still waiting that was set before this moment of the real clock? (They run in the order set.)
+		g.__queuedBefore = (t: number) => {
+			if (g.__fakeClock) return false;
+			const h = q.find((h) => h.f);
+			return !!h && h.at < t;
+		};
+		// Is a longer timer due by this time of the page?
+		g.__dueBy = (t: number) =>
+			!g.__fakeClock && late.length > 0 && late[0]!.due <= t;
 		// Moves the clock on, for a frame that comes early.
 		g.__skip = (ms: number) => {
 			if (g.__fakeClock || g.__realTime || spent + ms > MOST) return;
