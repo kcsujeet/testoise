@@ -19,6 +19,6 @@ if (
 	);
 	fs.renameSync(out + process.pid, out);
 }
-if (!process.env.NO_CC)
+if (!process.env.TESTOISE_NO_CC)
 	Module.enableCompileCache?.(path.dirname(src) + "/v8cache");
 require(out);

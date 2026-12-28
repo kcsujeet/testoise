@@ -137,7 +137,7 @@ const portable = (
 	// These change what the language or the tool does without a test ever asking for them.
 	const vars = Object.keys(process.env)
 		.filter((n) =>
-			/^(NODE_ENV|BABEL_ENV|TZ|LANG|LC_(?!CTYPE)\w+|NODE_OPTIONS|NO_\w+|V8_SKIN|OWN_TIMERS|OLD_STYLES|FLAT\w*|SHARE\w*)$/.test(
+			/^(NODE_ENV|BABEL_ENV|TZ|LANG|LC_(?!CTYPE)\w+|NODE_OPTIONS|NO_\w+|TESTOISE_V8_SKIN|TESTOISE_OWN_TIMERS|TESTOISE_OLD_STYLES|FLAT\w*|SHARE\w*)$/.test(
 				n,
 			),
 		)
@@ -234,9 +234,6 @@ export const reuse = (o: Run) => {
 			zone.locale,
 		].join("\n"),
 	);
-	const ignore = new Set(
-		(process.env.REUSE_IGNORE ?? "").split(",").filter(Boolean),
-	);
 	const rel = (p: string) => relative(root, p),
 		abs = (p: string) => resolve(root, p);
 	// Written since this process started: whether the run saw the old or the new text is not known.
@@ -282,8 +279,7 @@ export const reuse = (o: Run) => {
 	};
 	// As the run was started: the tool adds variables of its own on the way.
 	let env: Record<string, string | undefined> = {};
-	const varHash = (k: string) =>
-		ignore.has(k) || env[k] === undefined ? "" : h(env[k]!);
+	const varHash = (k: string) => (env[k] === undefined ? "" : h(env[k]!));
 	// `*`: the file listed the variables, so each of them counts.
 	let every: string | undefined;
 	const allVars = () =>
@@ -291,9 +287,9 @@ export const reuse = (o: Run) => {
 			Object.keys(env)
 				.filter(
 					(k) =>
-						!/^(TT_\w+|TESTOISE_CALLER|HITS\w*|PWD|OLDPWD|SHLVL|_|TERM\w*)$/.test(
+						!/^(TT_\w+|TESTOISE_CALLER|TESTOISE_HITS\w*|PWD|OLDPWD|SHLVL|_|TERM\w*)$/.test(
 							k,
-						) && !ignore.has(k),
+						),
 				)
 				.sort()
 				.map((k) => k + "=" + env[k])
@@ -386,11 +382,11 @@ export const reuse = (o: Run) => {
 		rmSync(hits, { recursive: true, force: true });
 		mkdirSync(hits, { recursive: true });
 		Object.assign(given, {
-			HITS: hits,
-			HITS_SKIP: JSON.stringify(
+			TESTOISE_HITS: hits,
+			TESTOISE_HITS_SKIP: JSON.stringify(
 				[dir, o.testoise, o.core].map((d) => resolve(d)),
 			),
-			HITS_N: String(cur.next),
+			TESTOISE_HITS_N: String(cur.next),
 		});
 		return mode === "check" ? list : run;
 	};
@@ -471,7 +467,9 @@ export const reuse = (o: Run) => {
 						x[0] === "%" &&
 						!(
 							saw.includes("%*") &&
-							/^%(SHLVL|_|TERM\w*|TT_\w+|TESTOISE_CALLER|HITS\w*)$/.test(x)
+							/^%(SHLVL|_|TERM\w*|TT_\w+|TESTOISE_CALLER|TESTOISE_HITS\w*)$/.test(
+								x,
+							)
 						),
 				)
 				.map(
@@ -566,7 +564,7 @@ export const reuse = (o: Run) => {
 				`REUSE ran ${ran.length} of ${asked} files, kept ${kept.length} earlier results (${passed} tests passed then, NOT run now) | ${written_}`,
 			);
 		}
-		if (!loose || process.env.TRACE) {
+		if (!loose || process.env.TESTOISE_TRACE) {
 			for (const [w, n] of [...always].sort((a, b) => b[1] - a[1]))
 				console.log(`REUSE   always run, ${n}: it used ${w}`);
 			for (const [w, n] of [...unkept].sort((a, b) => b[1] - a[1]))

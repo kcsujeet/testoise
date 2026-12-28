@@ -1,6 +1,6 @@
 // The loaded program as a model to copy (fork). The root loads the program and starts no test. For each project it copies
 // itself once; that copy starts Vitest's runtime, runs a warm-up file (setup files, then the modules most test files share),
-// and copies itself again for each group of PER files, W copies at a time. After a7's notes on fork() in Bun.
+// and copies itself again for each group of PER files, W copies at a time.
 import { dlopen, ptr, read, toArrayBuffer } from "bun:ffi";
 import { setRandomSeed } from "bun:jsc";
 import {
@@ -188,13 +188,12 @@ const copy = (had: Held = atStart): number => {
 };
 // Rewind (rewind.c): a copy lives on, and after each file every byte of its memory is put back as it was before its first.
 const rewinder = () =>
-	dlopen(process.env.REWIND!, {
+	dlopen(process.env.TESTOISE_REWIND!, {
 		list: { args: [], returns: i32 },
 		snap: { args: [], returns: i32 },
 		back: { args: [i32], returns: "void" },
 		threads: { args: [], returns: i32 },
 		quiet: { args: [], returns: i32 },
-		verify: { args: [i32], returns: "void" },
 		reply: { args: [], returns: "u32" },
 		stat_: { args: [i32], returns: "u64" },
 		board: { args: [i32, i32, i32, i32], returns: "ptr" },
@@ -249,9 +248,9 @@ const leaveAll = (live: Map<number, unknown>) => {
 const reap = () => c.waitpid(-1, ptr(status), 0);
 
 export type Jobs = { file: string; project: number; weight: number }[];
-const W = +process.env.W! || 4;
-// The places of a run without the board: a file for each one taken, which holds who took it. MORE_FILE: once it is there (the compiled program beside this one has ended), there are MORE_W.
-let more = process.env.MORE_FILE,
+const W = +process.env.TESTOISE_WORKERS! || 4;
+// The places of a run without the board: a file for each one taken, which holds who took it. TESTOISE_MORE_FILE: once it is there (the compiled program beside this one has ended), there are MORE_W.
+let more = process.env.TESTOISE_MORE_FILE,
 	places = W,
 	warming = 0,
 	waits = false;
@@ -259,7 +258,7 @@ let more = process.env.MORE_FILE,
 const seat = (dir: string, project: number) => {
 	if (more && existsSync(more)) {
 		more = undefined;
-		places = +process.env.MORE_W!;
+		places = +process.env.TESTOISE_MORE_W!;
 	}
 	const mine = `wait-${project}`,
 		weight = (f: string) => {
@@ -302,7 +301,7 @@ export const root = (all: Jobs, dir: string): number => {
 	jobs = all;
 	c = open();
 	atStart = held();
-	if (process.env.REWIND) return together(dir);
+	if (process.env.TESTOISE_REWIND) return together(dir);
 	// Every project's copy at once; what runs is limited by the places they share (`seat`), so that a project with one slow file does not keep the others waiting.
 	// Uncompiled, about 1 in 2,000 of these copies dies as it starts (a bus error inside Bun). Nothing has run in it yet, so another
 	// one takes its place, and the output says so.
@@ -314,7 +313,7 @@ export const root = (all: Jobs, dir: string): number => {
 			parents.set(pid, p);
 			tries.set(p, (tries.get(p) ?? 0) + 1);
 		} else {
-			if (+(process.env.CRASHTEST ?? 0) > (tries.get(p) ?? 0))
+			if (+(process.env.TESTOISE_CRASHTEST ?? 0) > (tries.get(p) ?? 0))
 				read.u32(8 as any, 0);
 			while (!(warming = seat(dir, p))) {
 				if (abandoned()) c._exit(1);
@@ -352,18 +351,19 @@ export const root = (all: Jobs, dir: string): number => {
 	return -1;
 };
 // The same with copies that live on: every project's copy starts at once, and which file comes next is on a board all of them share
-// (board.c), so that never more than W files run, whatever project they are of. PLACE_FREE: one of the W places is taken by a program
+// (board.c), so that never more than W files run, whatever project they are of. TESTOISE_PLACE_FREE: one of the W places is taken by a program
 // outside until that file is there.
 const time = (l: Jobs) => l.reduce((n, j) => n + j.weight, 0),
-	spares = () => +(process.env.SPARE ?? (time(jobs) > 1000 * W ? 1 : 0));
+	spares = () =>
+		+(process.env.TESTOISE_SPARE ?? (time(jobs) > 1000 * W ? 1 : 0));
 const together = (dir: string): number => {
 	RW = rewinder();
 	// (WANT: the place is given up only once the program outside is loaded and says that it wants it. It runs its tests only once a file
 	// running here has ended, which is written beside: never more than W run.)
-	const WANT = process.env.PLACE_WANT;
-	// PLACE_FREE: [file, places, asked for?] of each program outside.
+	const WANT = process.env.TESTOISE_PLACE_WANT;
+	// TESTOISE_PLACE_FREE: [file, places, asked for?] of each program outside.
 	const outside: [string, number, boolean][] = JSON.parse(
-			process.env.PLACE_FREE || "[]",
+			process.env.TESTOISE_PLACE_FREE || "[]",
 		),
 		gone = (all = true) =>
 			outside.reduce((n, [, k, asks]) => n + (all || !asks ? k : 0), 0);
@@ -398,7 +398,7 @@ const together = (dir: string): number => {
 		if (pid) {
 			parents.set(pid, p);
 			tries.set(p, (tries.get(p) ?? 0) + 1);
-		} else if (+(process.env.CRASHTEST ?? 0) > (tries.get(p) ?? 0))
+		} else if (+(process.env.TESTOISE_CRASHTEST ?? 0) > (tries.get(p) ?? 0))
 			read.u32(8 as any, 0);
 		return pid;
 	};
@@ -443,15 +443,10 @@ const together = (dir: string): number => {
 	return -1;
 };
 // In a warmed copy: makes the copies and never comes back; in each of those it returns the way to get files and report them.
-// A file may be a part of one, [file, i, n]: it gets a copy of its own, which ends with it, and its memory with it.
-export const copies = (
-	files: (string | [string, number, number])[],
-	dir: string,
-	tag: string,
-) => {
-	const PER = +(process.env.PER || 0) || Infinity;
+export const copies = (files: string[], dir: string, tag: string) => {
+	const PER = +(process.env.TESTOISE_PER || 0) || Infinity;
 	linux?.note();
-	if (process.env.REWIND) return rewound(files, dir, +tag);
+	if (process.env.TESTOISE_REWIND) return rewound(files, dir, +tag);
 	const claimed = (i: number) => existsSync(`${dir}/${tag}-${i}.claim`);
 	const live = new Map<number, number>();
 	const wait = (how: number) => {
@@ -485,18 +480,16 @@ export const copies = (
 		// A Vitest worker is kept alive by the channel to its parent. A copy has none, and Vitest's own timeouts don't count, so while a
 		// test waited for something the engine doesn't count either, the copy ended without a word. The tick also wakes the loop for
 		// what a helper thread has finished.
-		if (!process.env.NOTICK) every(() => {}, 20);
+		every(() => {}, 20);
 		const out = `${dir}/${tag}-${c.getpid()}.jsonl`;
 		let done = 0,
-			i = 0,
-			ended = false;
+			i = 0;
 		return {
 			slot,
 			next() {
 				if (abandoned()) c._exit(1);
-				for (; !ended && done < PER && i < files.length; i++) {
-					const part = typeof files[i] !== "string";
-					if (claimed(i) || (part && done)) continue;
+				for (; done < PER && i < files.length; i++) {
+					if (claimed(i)) continue;
 					try {
 						writeFileSync(`${dir}/${tag}-${i}.claim`, String(files[i]), {
 							flag: "wx",
@@ -505,7 +498,6 @@ export const copies = (
 						continue;
 					}
 					done++;
-					ended = part;
 					return files[i++];
 				}
 			},
@@ -522,11 +514,7 @@ export const copies = (
 };
 // The same, with copies that live on. In a suite long enough for it to pay there are two copies more than files may run: the next
 // files are loaded while the copies of the ones before put their memory back.
-const rewound = (
-	files: (string | [string, number, number])[],
-	dir: string,
-	project: number,
-) => {
+const rewound = (files: string[], dir: string, project: number) => {
 	RW.board_group(project);
 	const mine = new Map<number, number>(),
 		had = atStart,
@@ -576,12 +564,11 @@ const rewound = (
 		}
 		const open = new Set(open_().map(([fd]) => fd)),
 			out = `${dir}/${project}-${c.getpid()}.jsonl`;
-		if (process.env.VERIFY) RW.verify(1);
 		const times = once ? 0 : RW.snap();
 		if (times < 0) throw new Error("rewind: " + times);
 		if (times) again(had, open, RW.reply());
 		// (made anew after each rewind: see above why the loop is woken at all)
-		if (!process.env.NOTICK) every(() => {}, 20);
+		every(() => {}, 20);
 		let taken = false;
 		return {
 			slot,
@@ -596,7 +583,7 @@ const rewound = (
 				// Threads the file has started end here; should one stay, this copy makes place for a new one.
 				const left = RW.threads() > 1 ? RW.quiet() : 0;
 				if (!once && RW.board_left() && !left) RW.back(times + 1);
-				if (process.env.TRACE) {
+				if (process.env.TESTOISE_TRACE) {
 					const q = (i: number) => Number(RW.stat_(i)),
 						k = times || 1;
 					process.stderr.write(

@@ -41,9 +41,12 @@ if (process.platform === "win32") {
 	);
 	process.exit(2);
 }
-// (Each launcher finds the library itself; an empty REWIND says there is none.)
-if (process.env.REWIND === undefined && !rewind((s) => process.stderr.write(s)))
-	process.env.REWIND = "";
+// (Each launcher finds the library itself; an empty TESTOISE_REWIND says there is none.)
+if (
+	process.env.TESTOISE_REWIND === undefined &&
+	!rewind((s) => process.stderr.write(s))
+)
+	process.env.TESTOISE_REWIND = "";
 // (`testoise vitest run …` as in `vitest run …`)
 process.argv.splice(2, Infinity, ...args);
 await import(LAUNCHERS[kind]);

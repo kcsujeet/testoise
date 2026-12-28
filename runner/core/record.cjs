@@ -1,10 +1,10 @@
 // The recorder (--reuse, --changed-code): beside the units a test file ran (__h), what it looked up on disk, which environment variables it read, and
-// whether it did something after which the same code can give another answer ('?...'). One file in HITS per test file, for reuse.ts.
+// whether it did something after which the same code can give another answer ('?...'). One file in TESTOISE_HITS per test file, for reuse.ts.
 // bundle.ts puts it into the program only for those runs; runner.cjs calls it where it says `@rec:`.
 module.exports = (g, real, fs, proc, R) => {
-	// --reuse (HITS): beside the units a file ran (__h), what it looked up on disk, which environment variables it read, and whether it did something
+	// --reuse (TESTOISE_HITS): beside the units a file ran (__h), what it looked up on disk, which environment variables it read, and whether it did something
 	// after which the same code can give another answer ('?...': such a file is always run).
-	const HITS = proc.env.HITS,
+	const HITS = proc.env.TESTOISE_HITS,
 		Buf = require("node:buffer").Buffer,
 		saw = new Map(),
 		__hit = g.__h;
@@ -164,7 +164,7 @@ module.exports = (g, real, fs, proc, R) => {
 	};
 	if (HITS) {
 		const at = require("node:path"),
-			skip = JSON.parse(proc.env.HITS_SKIP),
+			skip = JSON.parse(proc.env.TESTOISE_HITS_SKIP),
 			keep = (kind, p) => {
 				if (p instanceof URL) p = p.pathname;
 				else if (Buf.isBuffer(p)) p = String(p);
@@ -288,7 +288,11 @@ module.exports = (g, real, fs, proc, R) => {
 		if (g.__sts) noted("a stack or a line number");
 		// Four flags at a time: nearly all of them are not set, and the array is long.
 		const h = __hit,
-			words = new Uint32Array(h.buffer, 0, (+proc.env.HITS_N + 3) >> 2),
+			words = new Uint32Array(
+				h.buffer,
+				0,
+				(+proc.env.TESTOISE_HITS_N + 3) >> 2,
+			),
 			bits = Buf.alloc((words.length + 1) >> 1);
 		let last = 0;
 		for (let w = 0; w < words.length; w++) {

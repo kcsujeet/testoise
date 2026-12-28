@@ -1,46 +1,6 @@
 // Libraries' hot functions, changed where nobody can see it. Each edit replaces a piece of text only inside a function whose whole
 // text is the one it was made for (sha1); any other text runs untouched.
-import { createHash } from "node:crypto";
-
-// From `head` (a line's whole start, with its indentation) to the first line that closes it at the same indentation.
-export const block = (source: string, head: string) => {
-	const i = source.indexOf(head);
-	if (i < 0) return null;
-	const end = new RegExp(
-		`\\n${/^[ \t]*/.exec(head)![0]}\\}\\)?;?(?=\\n|$)`,
-		"g",
-	);
-	end.lastIndex = i;
-	const found = end.exec(source);
-	return found ? source.slice(i, found.index + found[0].length) : null;
-};
-export const WAS: Record<string, [string, string]> = {
-	hashKey: ["function hashKey(queryKey) {", "184a28443d17cad6"],
-	useQueryStates: ["function useQueryStates(keyMap", "de78a4566144c3ec"],
-	testUserAgent: [
-		"function $d0b4a781cf26e80b$var$testUserAgent(re) {",
-		"9181ac33846ea929",
-	],
-	testPlatform: [
-		"function $d0b4a781cf26e80b$var$testPlatform(re) {",
-		"c1a5d018d002e4b2",
-	],
-	createEvent: [
-		"function createEvent(type, target, init) {",
-		"004f62849bea82de",
-	],
-};
-const sha = (s: string) =>
-	createHash("sha1").update(s).digest("hex").slice(0, 16);
-// Each change returns the new text of its function.
-const bound =
-	(name: string, change: (body: string) => string) => (source: string) => {
-		const [head, hash] = WAS[name]!,
-			body = block(source, head);
-		return body && sha(body) === hash
-			? source.replace(body, () => change(body))
-			: source;
-	};
+import { bound } from "./edit-tools";
 
 // TanStack Query turns a query key into text with `JSON.stringify` and a replacer that sorts the keys of plain objects. The engine
 // calls a replacer for every value, from native code, which costs more than the work. The same copy is made here, in the same order
@@ -153,28 +113,46 @@ const create = (body: string) =>
 		"new (window[EventType] ?? getEventConstructors(window)[EventType])(type, defaultInit)",
 	);
 
-export const EDITS_G5: [string, RegExp, ((source: string) => string)[]][] = [
+export const EDITS_LIBRARIES: [
+	string,
+	RegExp,
+	((source: string) => string)[],
+][] = [
 	[
 		"query keys",
 		/@tanstack\/query-core\/build\/(modern|legacy)\/utils\.cjs$/,
-		[bound("hashKey", () => HASH)],
+		[bound("function hashKey(queryKey) {", "184a28443d17cad6", () => HASH)],
 	],
 	[
 		"query states",
 		/\/nuqs\/dist\/index\.js$/,
-		[bound("useQueryStates", states)],
+		[bound("function useQueryStates(keyMap", "de78a4566144c3ec", states)],
 	],
 	[
 		"platform",
 		/\/react-aria\/dist\/private\/utils\/platform\.cjs$/,
 		[
-			bound("testUserAgent", () => AGENT),
-			bound("testPlatform", () => PLATFORM),
+			bound(
+				"function $d0b4a781cf26e80b$var$testUserAgent(re) {",
+				"9181ac33846ea929",
+				() => AGENT,
+			),
+			bound(
+				"function $d0b4a781cf26e80b$var$testPlatform(re) {",
+				"c1a5d018d002e4b2",
+				() => PLATFORM,
+			),
 		],
 	],
 	[
 		"events",
 		/@testing-library\/user-event\/dist\/cjs\/event\/createEvent\.js$/,
-		[bound("createEvent", create)],
+		[
+			bound(
+				"function createEvent(type, target, init) {",
+				"004f62849bea82de",
+				create,
+			),
+		],
 	],
 ];

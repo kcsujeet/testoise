@@ -1,7 +1,6 @@
 // Runs Jest test files inside one program: Jest's own test functions, mocks, timers and expect; our page; every module already in the program.
-// - The project's own files run anew for every test file. An installed package stays loaded under the same rules as our Jest runtime (see w/fast/runtime.cjs).
+// - The project's own files run anew for every test file. An installed package stays loaded under rules as a Jest runtime's: unless something in loading it could be seen by the next test file (below).
 const g = globalThis,
-	realConsole = console,
 	real = {
 		now: performance.now.bind(performance),
 		Date: g.Date,
@@ -93,9 +92,8 @@ R.alike = globalThis.__alikeNone
 		};
 R.differs = () => -2;
 // On JavaScriptCore: V8's messages and stack traces (skin.ts).
-if (process.versions.bun && process.env.V8_SKIN)
+if (process.versions.bun && process.env.TESTOISE_V8_SKIN)
 	(g.__skin = require("./v8.cjs")(R)).install();
-const counts = (R.counts = { compiled: 0, rejected: 0, bytes: 0, ms: 0 });
 // Only the part that is needed is read: all of it (89 MB for React's suite) would stay in every worker's memory.
 const { readFileSync, openSync, readSync } = fs,
 	part = (f, a, b) => {
@@ -112,7 +110,7 @@ const compile = (m) => {
 			filename: m.path,
 		}).runInThisContext()["Object.<anonymous>"];
 	if (!scripts) {
-		const file = (f) => proc.env.SCRIPTS + "/" + f,
+		const file = (f) => proc.env.TESTOISE_SCRIPTS + "/" + f,
 			json = (f) => JSON.parse(readFileSync(file(f), "utf8"));
 		scripts = {
 			src: openSync(file("src.bin")),
@@ -121,21 +119,15 @@ const compile = (m) => {
 			cached: json("cache.json"),
 		};
 	}
-	const t = real.now(),
-		edited = R.sources[m.id],
+	const edited = R.sources[m.id],
 		[, a, b] = edited ? [0, 0, edited.length] : scripts.at[m.id],
-		c = proc.env.NO_CC || edited ? null : scripts.cached[m.id];
+		c = proc.env.TESTOISE_NO_CC || edited ? null : scripts.cached[m.id];
 	const s = new vm.Script(edited ?? part(scripts.src, a, b).toString("utf8"), {
 		filename: m.path,
 		cachedData: c ? part(scripts.cache, c[0], c[1]) : undefined,
 		importModuleDynamically: vm.constants?.USE_MAIN_CONTEXT_DEFAULT_LOADER,
 	});
-	counts.compiled++;
-	counts.bytes += b - a;
-	if (s.cachedDataRejected) counts.rejected++;
-	const fn = s.runInThisContext()["Object.<anonymous>"];
-	counts.ms += real.now() - t;
-	return fn;
+	return s.runInThisContext()["Object.<anonymous>"];
 };
 // One module of the program: its number, path, function, what each name in it means.
 let blank = null;
@@ -240,7 +232,6 @@ R.onDemand = (paths, read, used) => {
 		R.byPath.set(path, m);
 	});
 };
-const STATS = proc.env.STATS ? { kept: 0, adopted: 0, ran: 0, why: {} } : null;
 const HEALS =
 		/\/node_modules\/(react-dom|react-router|@testing-library\/[\w-]+)\//,
 	short = (p) => p.split("node_modules/").pop();
@@ -321,7 +312,7 @@ R.page = (load) => {
 	g.__realTime = !!R.config.testEnvironmentOptions?.realTime;
 	g.__nodeToo = false;
 	g.__jsdom = host.jsdomVersion(true);
-	if (g.__jsdom < 27) host.loadOldStyles(proc.env.OLD_STYLES ?? "");
+	if (g.__jsdom < 27) host.loadOldStyles(proc.env.TESTOISE_OLD_STYLES ?? "");
 	g.__fixedLanguage =
 		!!process.versions.bun &&
 		require("bun:jsc").numberOfDFGCompiles(() => {}) === 1_000_000;
@@ -437,7 +428,7 @@ const common = () => {
 				configurable: true,
 				enumerable: Object.getOwnPropertyDescriptor(f, k).enumerable,
 			});
-	if (proc.env.COPIES) workerId(ownProcess.env);
+	if (proc.env.TESTOISE_COPIES) workerId(ownProcess.env);
 };
 // In a copy the worker's number is the place its tests run in, and `env` above was made before that was known. A file that asks while it is being loaded waits for its
 // place first (R.go). A set-up that asks cannot be shared between copies, and a package that asks as it loads is not kept: both would hold on to another worker's number.
@@ -790,7 +781,8 @@ const link = (m, name) => {
 };
 // A name that was not known when the program was built (a computed require) is looked up on disk, by every file anew: 1 ms. What was looked up is written down, and the
 // parent of the next run looks the same names up again itself, before its copies are made. Only packages' own modules: no test writes those.
-const learned = () => proc.env.WARM?.replace(/warm\.json$/, "looked-up.txt");
+const learned = () =>
+	proc.env.TESTOISE_WARM?.replace(/warm\.json$/, "looked-up.txt");
 const learn = (m, name, at) => {
 	const to = learned();
 	if (
@@ -1157,25 +1149,9 @@ const get = (m, from) => {
 	}
 	return run(m, from, rs, f);
 };
-// A module's exports born with the names it always gives them (core/born.ts). BORN_CHECK=1: born empty as ever, and after the module ran its own names
-// are compared with the list; BORN_CHECK=/file also writes a line for each module compared.
-const CHECK = proc.env.BORN_CHECK;
+// A module's exports born with the names it always gives them (core/born.ts).
 const born = (m, mod) => {
-	if (!CHECK) mod.exports = m.born(ownProcess);
-};
-const check = (m, mod) => {
-	const want = Object.keys(m.born(ownProcess)),
-		got = Object.keys(mod.exports),
-		plain = got.every((k) => {
-			const d = Object.getOwnPropertyDescriptor(mod.exports, k);
-			return d.writable && d.configurable;
-		});
-	const bad = !plain || want.join() !== got.slice(0, want.length).join(),
-		line = bad
-			? `BORN differs ${m.path}: list ${want.join()} | made ${got.join()}${plain ? "" : " (not plain data)"}\n`
-			: `BORN same ${m.path} ${got.length}\n`;
-	if (bad) proc.stderr.write(line);
-	if (CHECK.startsWith("/")) fs.appendFileSync(CHECK, line);
+	mod.exports = m.born(ownProcess);
 };
 const run = (m, from, rs, f) => {
 	if (once) {
@@ -1198,7 +1174,6 @@ const run = (m, from, rs, f) => {
 					ownProcess,
 				);
 			mod.loaded = true;
-			if (CHECK && m.born) check(m, mod);
 		} catch (e) {
 			rs.delete(m);
 			throw e;
@@ -1207,7 +1182,6 @@ const run = (m, from, rs, f) => {
 	}
 	const mod = new Module(m, from),
 		pkg = keep && m.pkg && !iso;
-	if (STATS) STATS.ran++;
 	if (m.born) born(m, mod);
 	if (m.pkg && (stack.length === 0 || !stack[stack.length - 1].pkg))
 		exposed.add(m);
@@ -1242,7 +1216,6 @@ const run = (m, from, rs, f) => {
 				ownProcess,
 			);
 		mod.loaded = true;
-		if (CHECK && m.born) check(m, mod);
 	} catch (e) {
 		rs.delete(m);
 		frame.bad ||= "threw";
@@ -1269,19 +1242,12 @@ const run = (m, from, rs, f) => {
 			if (!frame.bad && !kept.has(m))
 				keep_(m, mod, frame.deps, before && effects);
 			else if (frame.bad) {
-				if (STATS && frame.bad !== "known") why(m.path, frame.bad);
 				if (frame.always) never.add(m);
 				if (!kept.has(m)) drop(m);
 			}
 		}
 	}
 	return mod.exports;
-};
-const why = (p, w) => {
-	if (STATS) {
-		const k = short(p) + " <- " + w;
-		STATS.why[k] = (STATS.why[k] ?? 0) + 1;
-	}
 };
 const watched = (m) =>
 	new Proxy(
@@ -1306,7 +1272,6 @@ const shape = (e) =>
 				),
 			};
 const keep_ = (m, mod, deps, fx) => {
-	if (STATS) STATS.kept++;
 	const e = mod.exports;
 	const again =
 		e && typeof e === "object"
@@ -1362,7 +1327,6 @@ const adopt = (m) => {
 		if (reg.has(q)) continue;
 		const k = kept.get(q);
 		if (!k) continue;
-		if (STATS) STATS.adopted++;
 		reg.set(q, k.m);
 		adopted.add(q);
 		if (k.fx) replay(k.fx);
@@ -1578,13 +1542,14 @@ const traceAsJest = (error, frames) =>
 	`${error.name || "Error"}: ${error.message || ""}${frames.map((f) => "\n    at " + String(f).replace(/^async /, "")).join("")}`;
 // The same functions as the console Jest gives a test. (Bun's own also has timeStamp, which makes React keep a timeline.)
 const quiet = (out) => {
-	if (proc.env.CONSOLE) return realConsole;
 	const c = {};
 	for (const k of "assert clear count countReset debug dir dirxml error group groupCollapsed groupEnd info log table time timeEnd timeLog trace warn".split(
 		" ",
 	))
 		c[k] = () => {};
-	return proc.env.SILENT || !out ? c : require("./console.cjs")(c, out, real);
+	return proc.env.TESTOISE_SILENT || !out
+		? c
+		: require("./console.cjs")(c, out, real);
 };
 const matchers0 = Object.getOwnPropertySymbols(g).find(
 		(s) => String(s) === "Symbol($$jest-matchers-object)",
@@ -1612,7 +1577,11 @@ const doFile = async (path) => {
 	};
 	file = R.byPath.get(path);
 	// --bail: once enough files have failed, the rest are not run.
-	if (proc.env.BAIL && !R.hold && require("./console.cjs").bailed(proc.env))
+	if (
+		proc.env.TESTOISE_BAIL &&
+		!R.hold &&
+		require("./console.cjs").bailed(proc.env)
+	)
 		return { name: path, tests: [], error: null, bailed: true };
 	// What a set-up learns about "its" file while the fork point is still ahead would be shared by every copy: note it.
 	const reads = R.hold ? new Set() : null;
@@ -1761,12 +1730,16 @@ const doFile = async (path) => {
 			rootDir: R.root,
 			snapshotFormat: config.snapshotFormat,
 			updateSnapshot:
-				proc.env.SNAPSHOTS ??
+				proc.env.TESTOISE_SNAPSHOTS ??
 				(R.globalConfig.ci ? "none" : R.globalConfig.updateSnapshot),
 		});
 	circus.resetState();
 	const st = circus.getState();
-	st.testTimeout = +(proc.env.TIMEOUT || R.globalConfig.testTimeout || 5000);
+	st.testTimeout = +(
+		proc.env.TESTOISE_TIMEOUT ||
+		R.globalConfig.testTimeout ||
+		5000
+	);
 	st.maxConcurrency = R.globalConfig.maxConcurrency ?? 5;
 	// expect starts anew: its added matchers and what a test told it.
 	if (g[matchers0]) {
@@ -1812,7 +1785,7 @@ const doFile = async (path) => {
 		/*@rec:watch*/ g.__startClock(); /*@rec:watch*/
 		// Fake timers keep the timers they found as the real ones, to wait with: those of the page's clock, which lets nobody sit idle. Not for the files that run on Node
 		// because they need Node itself: they may follow a timer through `async_hooks`, which only sees Node's own.
-		if (!faked && !proc.env.OWN_TIMERS) {
+		if (!faked && !proc.env.TESTOISE_OWN_TIMERS) {
 			legacy.dispose();
 			modern.dispose();
 			fakes();
@@ -1881,7 +1854,7 @@ const doFile = async (path) => {
 			t0 = real.now();
 			if (env) env.testPath = path;
 			jestExpect.setState({ testPath: path, snapshotState: snapshot() });
-		} else if (proc.env.ONCE) alone();
+		}
 		get(file, null);
 		out.load = real.now() - t0;
 		// Loaded ahead: its tests wait here until fewer than COPIES files run.
@@ -1907,7 +1880,7 @@ const doFile = async (path) => {
 								: "passed",
 				ms: t.duration,
 			};
-			if (t.errors.length || proc.env.TITLES)
+			if (t.errors.length || proc.env.TESTOISE_TITLES)
 				require("./console.cjs").detail(x, t);
 			out.tests.push(x);
 		}
@@ -1928,7 +1901,7 @@ const doFile = async (path) => {
 	} catch (e) {
 		require("./console.cjs").fail(out, e, flat(e));
 	}
-	if (proc.env.BAIL) require("./console.cjs").count(proc.env, out);
+	if (proc.env.TESTOISE_BAIL) require("./console.cjs").count(proc.env, out);
 	on = false;
 	try {
 		await circus.__dispatch({ name: "teardown" });
@@ -1943,23 +1916,19 @@ const doFile = async (path) => {
 	for (const e of R.offs.splice(0)) e();
 	for (const [m, k] of [...kept])
 		if (faked && m.frames && !HEALS.test(m.path)) {
-			why(m.path, "frames under a fake clock");
 			kept.delete(m);
 			drop(m);
 		}
-	const bad = (p, w) => {
+	const bad = (p) => {
 		const m = R.byPath.get(p);
 		if (m && !HEALS.test(p) && kept.has(m)) {
-			why(p, w);
 			never.add(m);
 			kept.delete(m);
 			drop(m);
 		}
 	};
-	for (const [n, f] of g.__added())
-		if (f) bad(caller(f), "left an element: " + n.localName);
-	for (const [, type, , , f] of g.__left())
-		if (f) bad(caller(f), "left a listener: " + type);
+	for (const [, f] of g.__added()) if (f) bad(caller(f)); // left an element
+	for (const [, , , , f] of g.__left()) if (f) bad(caller(f)); // left a listener
 	try {
 		mocker.restoreAllMocks();
 	} catch {}
@@ -2137,11 +2106,11 @@ R.events = async (e, state) => {
 	} else if (e.name === "test_done") afterTest(e.test);
 };
 // Clean-ups between tests, not in the middle of one: what a test has made is garbage by now, so there is little to keep, and nothing is taken for long-lived by accident.
-// GCAT: at least that many ms apart, the first one that long after the file's first test began. GCFULL: a whole one once that many MB more than after the last whole one are
+// TESTOISE_GCAT: at least that many ms apart, the first one that long after the file's first test began. TESTOISE_GCFULL: a whole one once that many MB more than after the last whole one are
 // taken for long-lived; asked at every third, as the answer takes a walk through the heap.
-const GCAT = +(proc.env.GCAT ?? 0),
-	GCFULL = +(proc.env.GCFULL ?? 0),
-	GCFIRST = +(proc.env.GCFIRST ?? GCAT),
+const GCAT = +(proc.env.TESTOISE_GCAT ?? 0),
+	GCFULL = +(proc.env.TESTOISE_GCFULL ?? 0),
+	GCFIRST = +(proc.env.TESTOISE_GCFIRST ?? GCAT),
 	jsc = GCAT && proc.versions.bun ? require("bun:jsc") : null;
 let tidied = 0,
 	base = 0,
@@ -2188,7 +2157,9 @@ R.dispatchSetup = async (runtimeGlobals, env) => {
 		name: "setup",
 		parentProcess: proc,
 		runtimeGlobals,
-		testNamePattern: proc.env.GREP ? new RegExp(proc.env.GREP, "i") : undefined,
+		testNamePattern: proc.env.TESTOISE_GREP
+			? new RegExp(proc.env.TESTOISE_GREP, "i")
+			: undefined,
 	});
 };
 // Environments. The page is this process's global object; a file that runs in plain Node has the page's names taken away.
@@ -2313,7 +2284,7 @@ const fromNode = () => {
 		} catch {}
 };
 // Loads packages before any test has run, for the process that is copied: as a test file without tests would. Which ones is
-// known from an earlier run: with USED set, the packages each file had loaded are counted.
+// known from an earlier run: with TESTOISE_USED set, the packages each file had loaded are counted.
 // Whether a package changes a global as it loads is asked by listing all globals before and after, 0.1 ms and 3,000 strings each. The first time it is asked for every
 // package, and the numbers of those that left everything as it was are written down (calm.txt). From then on it is asked once around all of these together: they are
 // the same packages in the same order. Should the answer be another one all the same, the list is thrown away, and false says that this process must start again.
@@ -2321,7 +2292,7 @@ let calm = null;
 R.warm = async (ids) => {
 	const path = R.root + "/__warm__.test.js",
 		id = R.mods.length,
-		list = proc.env.WARM?.replace(/warm\.json$/, "calm.txt");
+		list = proc.env.TESTOISE_WARM?.replace(/warm\.json$/, "calm.txt");
 	let right = true;
 	if (list && R.once)
 		try {
@@ -2353,7 +2324,7 @@ R.warm = async (ids) => {
 	});
 	lookUp();
 	await doFile(path);
-	if (proc.env.TRACE)
+	if (proc.env.TESTOISE_TRACE)
 		proc.stderr.write(
 			`WARM asked ${ids.length} kept ${kept.size} calm ${calm?.size ?? "not known"} in ${Math.round(R.now())} ms\n`,
 		);
@@ -2373,7 +2344,7 @@ R.warm = async (ids) => {
 	}
 	calm = null;
 };
-const used = proc.env.USED ? new Map() : null;
+const used = proc.env.TESTOISE_USED ? new Map() : null;
 R.used = () => {
 	const l = [...used].filter(([m]) => !never.has(m)).map(([m, n]) => [m.id, n]);
 	used.clear();
@@ -2382,57 +2353,19 @@ R.used = () => {
 // ---------- which files: a list, or one after another from a parent process
 R.run = async () => {
 	// Files edited since the program was compiled are read from here and take the place of the compiled ones.
-	if (proc.env.PATCH) {
-		if (process.versions.bun) require(proc.env.PATCH);
+	if (proc.env.TESTOISE_PATCH) {
+		if (process.versions.bun) require(proc.env.TESTOISE_PATCH);
 		else
 			require("node:vm").runInThisContext(
-				fs.readFileSync(proc.env.PATCH, "utf8"),
-				{ filename: proc.env.PATCH },
+				fs.readFileSync(proc.env.TESTOISE_PATCH, "utf8"),
+				{ filename: proc.env.TESTOISE_PATCH },
 			)({}, require, { exports: {} });
 	}
-	let had = [0, 0],
-		ffi;
-	const work = () => {
-		ffi ??= require("bun:ffi").dlopen("libSystem.B.dylib", {
-			proc_pid_rusage: { args: ["i32", "i32", "ptr"], returns: "i32" },
-		}).symbols;
-		const b = new BigUint64Array(40);
-		ffi.proc_pid_rusage(proc.pid, 4, require("bun:ffi").ptr(b));
-		const n = [Number(b[31]) / 1e6, Number(b[32]) / 1e6],
-			d = [n[0] - had[0], n[1] - had[1]];
-		had = n;
-		return `instr ${d[0].toFixed(0)} ticks ${d[1].toFixed(0)}`;
-	};
 	const all = [],
 		started = R.now(),
 		one = async (p) => {
 			const r = await doFile(p);
 			all.push(r);
-			if (proc.env.HEAP && !process.versions.bun) {
-				if (proc.env.HEAP === "gc") {
-					require("node:v8").setFlagsFromString("--expose-gc");
-					require("node:vm").runInNewContext("gc")();
-				}
-				const m = proc.memoryUsage();
-				proc.stderr.write(
-					`HEAP ${proc.pid} ${all.length} heap ${(m.heapUsed / 1e6).toFixed(0)} total ${(m.heapTotal / 1e6).toFixed(0)} rss ${(m.rss / 1e6).toFixed(0)} MB contexts ${require("node:v8").getHeapStatistics().number_of_native_contexts} ${p.split("/").pop()}\n`,
-				);
-			}
-			if (
-				proc.env.HEAP &&
-				process.versions.bun &&
-				all.length % +proc.env.HEAP === 0
-			) {
-				const { heapStats } = require("bun:jsc"),
-					h = heapStats();
-				proc.stderr.write(
-					`HEAP ${all.length} ${(h.heapSize / 1e6).toFixed(0)} MB rss ${(proc.memoryUsage.rss() / 1e6).toFixed(0)}\n`,
-				);
-			}
-			if (proc.env.LIVE)
-				proc.stderr.write(
-					`${proc.env.LIVE === "work" ? work() + " " : ""}${Math.round(r.all)} ms load ${Math.round(r.load)} n ${r.tests.length} bad ${r.tests.filter((t) => t.status === "failed").length} ${r.error ? "ERROR " + r.error.slice(0, 300) : ""} ${short(p).slice(-70)}\n`,
-				);
 			return r;
 		};
 	// A test still waiting when no timer, request or message is left that could wake it can never end: fail it at once
@@ -2452,25 +2385,29 @@ R.run = async () => {
 		proc.channel?.ref();
 		// Bun has said this while work was still under way (seen in a compiled program only): look again, twice, before believing it.
 		if (strikes < 2) {
-			if (proc.env.TRACE) proc.stderr.write("IDLE look " + strikes + "\n");
+			if (proc.env.TESTOISE_TRACE)
+				proc.stderr.write("IDLE look " + strikes + "\n");
 			later(() => {
 				if (waiting === fire) proc.channel?.unref();
 			}, ++strikes * 20);
 			return;
 		}
-		if (proc.env.TRACE) proc.stderr.write("IDLE gave up\n");
+		if (proc.env.TESTOISE_TRACE) proc.stderr.write("IDLE gave up\n");
 		waiting = undefined;
 		nextTurn(() => {});
 		fire();
 	});
 	if (R.ready) await R.ready;
-	if (proc.env.COPIES)
+	if (proc.env.TESTOISE_COPIES)
 		return require("./zygote.cjs")(
 			R,
-			fs.readFileSync(proc.env.FILES, "utf8").split("\n").filter(Boolean),
+			fs
+				.readFileSync(proc.env.TESTOISE_FILE_LIST, "utf8")
+				.split("\n")
+				.filter(Boolean),
 			one,
 		);
-	if (proc.env.POOL)
+	if (proc.env.TESTOISE_POOL)
 		await new Promise((done) => {
 			proc.on("message", async (p) => {
 				if (p === null) return done();
@@ -2482,32 +2419,22 @@ R.run = async () => {
 					read: R.read,
 					ran: R.ran && [...R.ran],
 					tired:
-						!!proc.env.RECYCLE &&
-						proc.memoryUsage().rss > +proc.env.RECYCLE * 1e6,
+						!!proc.env.TESTOISE_RECYCLE &&
+						proc.memoryUsage().rss > +proc.env.TESTOISE_RECYCLE * 1e6,
 				});
 			});
 			proc.send({ ready: 1 });
 		});
 	else {
 		await R.first?.();
-		for (const p of proc.env.FILES
-			? fs.readFileSync(proc.env.FILES, "utf8").split("\n").filter(Boolean)
+		for (const p of proc.env.TESTOISE_FILE_LIST
+			? fs
+					.readFileSync(proc.env.TESTOISE_FILE_LIST, "utf8")
+					.split("\n")
+					.filter(Boolean)
 			: R.tests)
 			await one(p);
 	}
-	if (proc.env.CC) proc.stderr.write("CC " + JSON.stringify(counts) + "\n");
-	if (proc.env.SNAP) require("node:v8").writeHeapSnapshot(proc.env.SNAP);
-	if (STATS)
-		proc.stderr.write(
-			"STATS " +
-				JSON.stringify({
-					...STATS,
-					why: Object.entries(STATS.why)
-						.sort((a, b) => b[1] - a[1])
-						.slice(0, 40),
-				}) +
-				"\n",
-		);
 	const n = (s) =>
 			all.reduce((a, f) => a + f.tests.filter((t) => t.status === s).length, 0),
 		sum = (k) => Math.round(all.reduce((a, f) => a + (f[k] ?? 0), 0));
@@ -2516,7 +2443,7 @@ R.run = async () => {
 	proc.stderr.write(
 		`RESULT files ${all.length} start ${Math.round(started)} load ${sum("load")} run ${sum("run")} files-total ${sum("all")} process ${Math.round(R.now())} pass ${n("passed")} fail ${n("failed")} skip ${n("pending")}\n`,
 	);
-	if (proc.env.POOL) proc.disconnect?.();
+	if (proc.env.TESTOISE_POOL) proc.disconnect?.();
 	proc.exit(0);
 };
 // `new JSDOM()` in a test: testoise's stand-in runs the page's script in the new window's context, where its code is prepared anew for each window. Here it calls the compiled page instead.

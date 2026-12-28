@@ -121,7 +121,7 @@ export const teller = (o: Told) => {
 			send({ end: { obsolete } });
 			(child.stdin as import("bun").FileSink).end();
 			await child.exited;
-			if (!o.env.KEEP_REPORT) rmSync(to, { force: true });
+			if (!o.env.TESTOISE_KEEP_REPORT) rmSync(to, { force: true });
 			return child.exitCode ?? 1;
 		},
 	};

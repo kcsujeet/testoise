@@ -134,8 +134,7 @@ export const emit = (
 	if (p.includes("/node_modules/")) {
 		if (o.speedEdits) code = edits.edit(p, code);
 		code = edits.restartable(p, code);
-		if (!process.env.NO_FLAT && !o.out && !process.env.V8_SKIN)
-			code = flat(p, code);
+		if (!o.out && !process.env.TESTOISE_V8_SKIN) code = flat(p, code);
 	}
 	// (Names whose text lazy.ts writes over keep their link: a test can still ask for one.)
 	const settings = o.tests.has(p) ? settingsOf(code) : null,
@@ -164,12 +163,11 @@ export const emit = (
 	if (
 		!p.includes("/node_modules/") &&
 		!o.out &&
-		!process.env.V8_SKIN &&
-		!process.env.NO_MEMO &&
+		!process.env.TESTOISE_V8_SKIN &&
 		!o.tests.has(p)
 	)
-		code = twins(p, code);
-	if (!p.includes("/node_modules/") && !process.env.NO_LAZY)
+		code = twins(code);
+	if (!p.includes("/node_modules/"))
 		code = lazy(
 			p,
 			code,
@@ -187,7 +185,7 @@ export const emit = (
 	if (
 		!p.includes("/node_modules/") &&
 		!o.out &&
-		!process.env.V8_SKIN &&
+		!process.env.TESTOISE_V8_SKIN &&
 		(o.tests.has(p) || HELPERS.test(p))
 	)
 		code = noTailCalls(code);
@@ -233,13 +231,12 @@ export const emit = (
 	const names =
 		p.includes("/node_modules/") &&
 		!o.out &&
-		!process.env.V8_SKIN &&
-		!process.env.NO_BORN &&
+		!process.env.TESTOISE_V8_SKIN &&
 		o.alone?.(p)
 			? born(p, code)
 			: null;
 	if (o.out) o.out(i, p, code);
-	else if (!process.env.V8_SKIN) code = askKeys(code);
+	else if (!process.env.TESTOISE_V8_SKIN) code = askKeys(code);
 	else {
 		const s = skin(askKeys(code));
 		code = s.code;

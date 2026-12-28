@@ -1,4 +1,4 @@
-// The matchers Bun only has inside its own runner. (Step 1: Jest's printer; Bun's exact format is still to do.)
+// The matchers Bun only has inside its own runner. (A limitation: values are printed by Jest's printer, not in Bun's own format.)
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname } from "node:path";
 import { format, plugins } from "pretty-format";

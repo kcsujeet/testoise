@@ -1,27 +1,7 @@
-// Libraries' hot functions, second pass (after edits-g5.ts, same rules): a piece is replaced only inside a function whose whole
+// Libraries' hot functions, second pass (after edits-libraries.ts, same rules): a piece is replaced only inside a function whose whole
 // text is the one the change was made for (sha1); any other text runs untouched.
-import { createHash } from "node:crypto";
-import { block } from "./edits-g5";
+import { bound } from "./edit-tools";
 
-export const WAS_H6: Record<string, [string, string[]]> = {};
-const sha = (s: string) =>
-	createHash("sha1").update(s).digest("hex").slice(0, 16);
-// Several hashes where an ES module's function comes in two forms: as published, and as Jest's transform writes it.
-const bound = (
-	name: string,
-	head: string,
-	hashes: string,
-	change: (body: string) => string,
-) => {
-	const known = hashes.split(" ");
-	WAS_H6[name] = [head, known];
-	return (source: string) => {
-		const body = block(source, head);
-		return body && known.includes(sha(body))
-			? source.replace(body, () => change(body))
-			: source;
-	};
-};
 // Each piece must be there exactly once; a change that does not fit is a mistake in this file.
 const swap = (
 	body: string,
@@ -33,7 +13,9 @@ const swap = (
 				? text.split(from).length - 1
 				: [...text.matchAll(new RegExp(from.source, "g"))].length;
 		if (times !== 1)
-			throw new Error("edits-h6: not once in the function: " + from);
+			throw new Error(
+				"edits-hotkeys-routes: not once in the function: " + from,
+			);
 		return text.replace(from, (...found: any[]) =>
 			typeof to === "string" ? to : to(found),
 		);
@@ -41,20 +23,20 @@ const swap = (
 
 // react-aria `useId` registers the same ref with the same id in a FinalizationRegistry on every render; once does the same.
 const ids = (body: string) =>
-	"var h6Registered = new WeakMap();\n" +
+	"var testoiseRegistered = new WeakMap();\n" +
 	swap(
 		body,
 		[
 			"if ($7ac82d1fee77eb8a$var$registry) $7ac82d1fee77eb8a$var$registry.register(cleanupRef, res);",
-			`if ($7ac82d1fee77eb8a$var$registry && h6Registered.get(cleanupRef) !== res) {
+			`if ($7ac82d1fee77eb8a$var$registry && testoiseRegistered.get(cleanupRef) !== res) {
         $7ac82d1fee77eb8a$var$registry.register(cleanupRef, res);
-        h6Registered.set(cleanupRef, res);
+        testoiseRegistered.set(cleanupRef, res);
     }`,
 		],
 		[
 			"if ($7ac82d1fee77eb8a$var$registry) $7ac82d1fee77eb8a$var$registry.unregister(cleanupRef);",
 			`if ($7ac82d1fee77eb8a$var$registry) $7ac82d1fee77eb8a$var$registry.unregister(cleanupRef);
-            h6Registered.delete(cleanupRef);`,
+            testoiseRegistered.delete(cleanupRef);`,
 		],
 	);
 
@@ -64,28 +46,28 @@ const platform = (body: string) => {
 	// The function itself, under another name, is given what was read: its error messages stay as they were.
 	const whole = swap(
 		body,
-		["function detectPlatform() {", "function h6Detect(navigator) {"],
+		["function detectPlatform() {", "function testoiseDetect(navigator) {"],
 		['if (typeof navigator === "undefined") return "linux";\n', ""],
 	);
 	return (
-		`var h6Seen = null;
+		`var testoiseSeen = null;
 function detectPlatform() {
-	let h6Navigator;
+	let testoiseNavigator;
 	try {
-		h6Navigator = navigator;
+		testoiseNavigator = navigator;
 	} catch (error) {
 		if (typeof navigator === "undefined") return "linux";
 		throw error;
 	}
-	if (h6Navigator === void 0) return "linux";
-	if (h6Navigator === null) return h6Detect(h6Navigator);
-	const platform = h6Navigator.platform;
+	if (testoiseNavigator === void 0) return "linux";
+	if (testoiseNavigator === null) return testoiseDetect(testoiseNavigator);
+	const platform = testoiseNavigator.platform;
 	// Anything but text here: the function as it was, which may stop before it asks for more.
-	if (typeof platform !== "string") return h6Detect(h6Navigator);
-	const userAgent = h6Navigator.userAgent;
-	if (h6Seen !== null && h6Seen.platform === platform && h6Seen.userAgent === userAgent) return h6Seen.result;
-	const result = h6Detect({ platform, userAgent });
-	if (typeof userAgent === "string") h6Seen = { platform, userAgent, result };
+	if (typeof platform !== "string") return testoiseDetect(testoiseNavigator);
+	const userAgent = testoiseNavigator.userAgent;
+	if (testoiseSeen !== null && testoiseSeen.platform === platform && testoiseSeen.userAgent === userAgent) return testoiseSeen.result;
+	const result = testoiseDetect({ platform, userAgent });
+	if (typeof userAgent === "string") testoiseSeen = { platform, userAgent, result };
 	return result;
 }
 ` + whole
@@ -94,12 +76,12 @@ function detectPlatform() {
 
 // A hotkey written as text has one normal form per platform: it is worked out once. One that throws is not kept.
 const normal = (body: string) =>
-	"var h6Normal = new Map();\n" +
+	"var testoiseNormal = new Map();\n" +
 	swap(body, [
 		"if (Array.isArray(hotkey)) {",
 		`if (typeof hotkey === "string" && typeof platform === "string") {
-		let known = h6Normal.get(platform);
-		if (known === void 0) h6Normal.set(platform, known = new Map());
+		let known = testoiseNormal.get(platform);
+		if (known === void 0) testoiseNormal.set(platform, known = new Map());
 		let result = known.get(hotkey);
 		if (result === void 0) {
 			result = normalizeParsedChord(parseChord(hotkey, platform), platform);
@@ -139,22 +121,22 @@ const prepare = (body: string) =>
 const paths = (body: string) => {
 	const open = body.indexOf("{\n", body.indexOf("end = true)")) + 2;
 	return (
-		"var h6Paths = new Map();\n" +
+		"var testoisePaths = new Map();\n" +
 		swap(
 			body.slice(0, open) +
-				`	let h6Key;
+				`	let testoiseKey;
 	if (typeof path === "string" && (path === "*" || !path.endsWith("*") || path.endsWith("/*"))) {
-		h6Key = (caseSensitive ? "1" : "0") + (end ? "1" : "0") + path;
-		const known = h6Paths.get(h6Key);
+		testoiseKey = (caseSensitive ? "1" : "0") + (end ? "1" : "0") + path;
+		const known = testoisePaths.get(testoiseKey);
 		if (known !== void 0) return known;
 	}
 ` +
 				body.slice(open),
 			[
 				/return \[\s*new RegExp\(regexpSource, caseSensitive \? void 0 : "i"\),\s*params\s*\];/,
-				`const h6Result = [new RegExp(regexpSource, caseSensitive ? void 0 : "i"), params];
-	if (h6Key !== void 0 && h6Paths.size < 5000) h6Paths.set(h6Key, h6Result);
-	return h6Result;`,
+				`const testoiseResult = [new RegExp(regexpSource, caseSensitive ? void 0 : "i"), params];
+	if (testoiseKey !== void 0 && testoisePaths.size < 5000) testoisePaths.set(testoiseKey, testoiseResult);
+	return testoiseResult;`,
 			],
 		)
 	);
@@ -162,24 +144,27 @@ const paths = (body: string) => {
 
 // moment builds a regular expression for every piece of literal text in a format, at every parse.
 const tokens = (body: string) =>
-	"var h6Tokens = new Map();\n    " +
+	"var testoiseTokens = new Map();\n    " +
 	swap(body, [
 		"return new RegExp(unescapeFormat(token));",
-		`var known = h6Tokens.get(token);
+		`var known = testoiseTokens.get(token);
             if (known === void 0) {
                 known = new RegExp(unescapeFormat(token));
-                if (h6Tokens.size < 1000) h6Tokens.set(token, known);
+                if (testoiseTokens.size < 1000) testoiseTokens.set(token, known);
             }
             return known;`,
 	]);
 
-export const EDITS_H6: [string, RegExp, ((source: string) => string)[]][] = [
+export const EDITS_HOTKEYS_ROUTES: [
+	string,
+	RegExp,
+	((source: string) => string)[],
+][] = [
 	[
 		"ids",
 		/\/react-aria\/dist\/private\/utils\/useId\.cjs$/,
 		[
 			bound(
-				"useId",
 				"function $7ac82d1fee77eb8a$export$f680877a34711e37(",
 				"1458a824edd5ade4",
 				ids,
@@ -191,7 +176,6 @@ export const EDITS_H6: [string, RegExp, ((source: string) => string)[]][] = [
 		/\/@tanstack\/hotkeys\/dist\/platform\.js$/,
 		[
 			bound(
-				"detectPlatform",
 				"function detectPlatform() {",
 				"541c3c6f55465d28 1005ae491b93cb96",
 				platform,
@@ -203,7 +187,6 @@ export const EDITS_H6: [string, RegExp, ((source: string) => string)[]][] = [
 		/\/@tanstack\/hotkeys\/dist\/parse\.js$/,
 		[
 			bound(
-				"normalizeHotkey",
 				"function normalizeHotkey(",
 				"4ea7184d1ee76397 427baa2e5e5cb356",
 				normal,
@@ -215,13 +198,11 @@ export const EDITS_H6: [string, RegExp, ((source: string) => string)[]][] = [
 		/\/@tanstack\/hotkeys\/dist\/adapter\.js$/,
 		[
 			bound(
-				"createHotkeyBindings",
 				"function createHotkeyBindings() {",
 				"b66c2da6700c889c b0326ea4cbcd8bfd",
 				bindings,
 			),
 			bound(
-				"prepareHotkeyDefinitions",
 				"function prepareHotkeyDefinitions(",
 				"077260c6c9de64a2 890fd60085d6fb21",
 				prepare,
@@ -233,7 +214,6 @@ export const EDITS_H6: [string, RegExp, ((source: string) => string)[]][] = [
 		/\/react-router\/dist\/(development|production)\/(lib\/router\/utils|index-react-server)\.js$/,
 		[
 			bound(
-				"compilePath",
 				"function compilePath(",
 				"32555acdd689f3e4 e590d1c6e21ac9d6",
 				paths,
@@ -243,13 +223,6 @@ export const EDITS_H6: [string, RegExp, ((source: string) => string)[]][] = [
 	[
 		"date tokens",
 		/\/moment\/moment\.js$/,
-		[
-			bound(
-				"getParseRegexForToken",
-				"    function getParseRegexForToken(",
-				"4d6795e8089d97cd",
-				tokens,
-			),
-		],
+		[bound("    function getParseRegexForToken(", "4d6795e8089d97cd", tokens)],
 	],
 ];

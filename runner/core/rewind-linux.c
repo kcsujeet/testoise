@@ -47,7 +47,7 @@ typedef struct {
 static State *S;
 static uint64_t NOW(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1000000000ull + t.tv_nsec; }
 static void say(const char *what, uint64_t a) { char q[200]; SYS(SYS_write, 2, q, snprintf(q, sizeof q, "REWIND ends here: %s, %llx, after %llu\n", what, (unsigned long long)a, (unsigned long long)S->back)); }
-static void work(void) { struct rusage u; const char *out = getenv("OUT"); char q[400]; if (!out || getrusage(RUSAGE_SELF, &u)) return; snprintf(q, sizeof q, "%s/work", out); int f = open(q, O_WRONLY | O_APPEND | O_CREAT, 0644); if (f < 0) return;
+static void work(void) { struct rusage u; const char *out = getenv("TESTOISE_RUN_DIR"); char q[400]; if (!out || getrusage(RUSAGE_SELF, &u)) return; snprintf(q, sizeof q, "%s/work", out); int f = open(q, O_WRONLY | O_APPEND | O_CREAT, 0644); if (f < 0) return;
   write(f, q, snprintf(q, sizeof q, "0 0 %.4f %.4f 0 0 0\n", (u.ru_utime.tv_sec + u.ru_utime.tv_usec / 1e6) * 24, (u.ru_stime.tv_sec + u.ru_stime.tv_usec / 1e6) * 24)); close(f); }
 // The file before did something that can't be put back: the copy ends, the caller starts another. Nothing is lost, its results are written.
 static void end(const char *what, uint64_t a) { say(what, a); work(); _exit(98); }
@@ -80,14 +80,14 @@ static void note(uint64_t a, uint64_t e, void *x) { Runs *l = x; if (l->n && a <
 static void put_in(uint64_t a, uint64_t e, void *x) { uint64_t *shift = x; for (uint64_t n; a < e; a += n) { long k = SYS(SYS_pwrite64, S->file, a, e - a, a - *shift); if (k <= 0) lost("memory file"); n = k; } }
 int list(void) {
   if (!S) { if (!room(sizeof(State))) return -1; S->page = sysconf(_SC_PAGESIZE); S->file = -1; }
-  if (S->file >= 0 || getenv("NOFILE")) return 0;
+  if (S->file >= 0) return 0;
   static uint32_t some; __builtin___clear_cache((char *)&some, (char *)(&some + 1)); // the compiler's routine notes the processor's kind the first time: now, not in a copy
   int fd = pagemap(); if (fd < 0) return -1; Run *all = room(MAXA * sizeof(Run)); if (!all) return -1; int n = 0; text(S->is); int areas = parse(S->is); uint64_t at = 0;
   for (int i = 0; i < areas; i++) { Seen *s = &S->seen[i]; if (s->shared || !(s->prot & PROT_READ) || s->name[0] == '[') continue; Runs l = { all + n, 0 }; if (scan(fd, s->a, s->e, note, &l)) { close(fd); return -1; } n += l.n; if (n > MAXA / 2) { close(fd); return -1; } }
   for (int i = 0; i < n; i++) at += all[i].e - all[i].a;
   S->file = SYS(SYS_memfd_create, "testoise", MFD_CLOEXEC); if (S->file < 0 || ftruncate(S->file, at)) { S->file = -1; close(fd); return -1; }
   struct stat st; fstat(S->file, &st); S->inode = st.st_ino; S->length = at; at = 0;
-  uint8_t *was = getenv("VERIFY") ? room(S->length) : 0; if (was) for (int i = 0; i < n; i++) { memcpy(was + at, (void *)all[i].a, all[i].e - all[i].a); at += all[i].e - all[i].a; } at = 0;
+  uint8_t *was = getenv("TESTOISE_VERIFY") ? room(S->length) : 0; if (was) for (int i = 0; i < n; i++) { memcpy(was + at, (void *)all[i].a, all[i].e - all[i].a); at += all[i].e - all[i].a; } at = 0;
   // From here to the end nothing may write to memory outside S and this stack: what is written to an area between its copy and its new mapping is lost. So system calls only.
   for (int i = 0, k = 0; i < n; i++) { uint64_t a = all[i].a, e = all[i].e, shift = a - at; while (S->seen[k].e <= a) k++; if (S->seen[k].ino) put_in(a, e, &shift); /* a file's untouched pages between touched ones are not empty */ else if (scan(fd, a, e, put_in, &shift)) lost("copy");
     if (SYS(SYS_mmap, a, e - a, S->seen[k].prot, MAP_PRIVATE | MAP_FIXED | MAP_NORESERVE, S->file, at) != (long)a) lost("place"); at += e - a; }
@@ -125,7 +125,7 @@ static void areas(void) {
     if (r && r->e <= x) { i++; continue; } if (w && w->e <= x) { j++; continue; }
     uint64_t a = ra < wa ? ra : wa, e = ra <= a ? r->e : ra; if (wa <= a) { if (w->e < e) e = w->e; } else if (wa < e) e = wa;
     if (ra > a) { if (w->ino && w->prot & PROT_EXEC && w->ino != S->inode) { // which libraries: so that the next run can load them before it makes copies
-        const char *out = getenv("OUT"); char q[400]; int f = -1; if (out) { snprintf(q, sizeof q, "%s/libs", out); f = open(q, O_WRONLY | O_APPEND | O_CREAT, 0644); }
+        const char *out = getenv("TESTOISE_RUN_DIR"); char q[400]; int f = -1; if (out) { snprintf(q, sizeof q, "%s/libs", out); f = open(q, O_WRONLY | O_APPEND | O_CREAT, 0644); }
         for (int k = j; f >= 0 && k < n; k++) { Seen *l = &S->seen[k]; int old = !l->ino || !(l->prot & PROT_EXEC) || l->ino == S->inode; for (int m = 0; !old && m < S->count; m++) old = S->area[m].ino == l->ino; if (!old) { write(f, l->name, l->length); write(f, "\n", 1); } }
         end("a library was loaded", a); } if (SYS(SYS_munmap, a, e - a)) lost("unmap"); S->unmapped++; }
     else { int there = wa <= a && (r->kind == FIXED || w->shared == 0) && w->ino == r->ino && (!r->ino || w->off + (a - w->a) == r->off + (a - r->a)) && !(r->kind == FIXED && !r->prot && w->prot); // what could not be touched and has been opened holds the file's leavings: new
@@ -172,12 +172,11 @@ void verify(int on) { if (!S) list(); S->verify = on; }
 static void leave(int s) { (void)s; SYS(SYS_exit, 0); }
 // Can this machine do it? Kernels before 6.7 cannot list written pages, and a sandbox may refuse the calls: then every file gets a fork of its own.
 static void one(uint64_t a, uint64_t e, void *x) { (void)a; (void)e; ++*(int *)x; }
-int able(void) { if (getenv("NOT_ABLE")) return 0; long P = sysconf(_SC_PAGESIZE); int f = SYS(SYS_memfd_create, "testoise", MFD_CLOEXEC), fd = pagemap(), n = 0, first = !S; if (first && !room(sizeof(State))) return 0; S->page = P;
+int able(void) { long P = sysconf(_SC_PAGESIZE); int f = SYS(SYS_memfd_create, "testoise", MFD_CLOEXEC), fd = pagemap(), n = 0, first = !S; if (first && !room(sizeof(State))) return 0; S->page = P;
   if (f < 0 || fd < 0 || ftruncate(f, 2 * P)) return 0; char *p = mmap(0, 2 * P, PROT_READ | PROT_WRITE, MAP_PRIVATE, f, 0); if (p == MAP_FAILED) return 0; p[P] = 1;
   int ok = !scan(fd, (uint64_t)p, (uint64_t)p + 2 * P, one, &n) && n == 1; if (ok) { ok = !SYS(SYS_madvise, p, 2 * P, MADV_DONTNEED) && !p[P]; } munmap(p, 2 * P); close(f); close(fd); return ok; }
 int quiet(void) { struct sigaction a = { .sa_handler = leave }, old; int me = gettid(), sig = SIGRTMAX - 1; sigfillset(&a.sa_mask); sigaction(sig, &a, &old); DIR *d = opendir("/proc/self/task"); if (!d) return -1; for (struct dirent *e; (e = readdir(d));) { int t = atoi(e->d_name); if (t && t != me) SYS(SYS_tgkill, getpid(), t, sig); } closedir(d);
   int left; for (uint64_t t = NOW(); (left = threads() - 1) > 0 && NOW() - t < 20000000;) usleep(50); sigaction(sig, &old, 0); return left; }
 void names(void) {}
 uint32_t reply(void) { return 0; }
-void gate(int closed) { (void)closed; }
 uint64_t stat_(int i) { if (!S) return 0; uint64_t v[] = { S->back, S->all / 1000, S->took[0] / 1000, S->took[1] / 1000, S->copied, S->zeroed, S->unmapped, S->remapped, 0, S->count, S->worst / 1000, 0, S->snapped / 1000, 0, 0, 0, 0, S->same, S->saves, 0, 0, S->dropped, S->need * S->page / 16384 }; return i < (int)(sizeof v / sizeof *v) ? v[i] : 0; } // 22: in pages of 16 KB, as on macOS

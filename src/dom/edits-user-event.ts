@@ -3,12 +3,9 @@
 // their class read, so writing them there reads the same. Read back to be sure: where a test's own class or accessor lies in
 // between, or the value is not kept as it was given, the event gets its accessors as before.
 // Each replacement is bound to the text of the function it was made for (sha1).
-import { createHash } from "node:crypto";
-import { block } from "./edits-g5";
+import { bound } from "./edit-tools";
 
-const sha = (s: string) =>
-	createHash("sha1").update(s).digest("hex").slice(0, 16);
-export const WAS_L1: Record<string, [string, string]> = {
+const WAS: Record<string, [string, string]> = {
 	initFocusEvent: [
 		"function initFocusEvent(event, { relatedTarget }) {",
 		"0377867caf985e4e",
@@ -33,15 +30,12 @@ export const WAS_L1: Record<string, [string, string]> = {
 	initPointerEvent: ["function initPointerEvent(event, {", "51f2253c863db086"],
 };
 // The body between the function's head and its closing brace, with a shorter way put before it.
-const before = (name: string, quick: string) => (source: string) => {
-	const [head, hash] = WAS_L1[name]!,
-		body = block(source, head);
-	if (!body || sha(body) !== hash) return source;
-	const at = body.indexOf(") {\n") + 4;
-	return source.replace(
-		body,
-		() => `${body.slice(0, at)}${quick}\n${body.slice(at)}`,
-	);
+const before = (name: string, quick: string) => {
+	const [head, hash] = WAS[name]!;
+	return bound(head, hash, (body) => {
+		const at = body.indexOf(") {\n") + 4;
+		return `${body.slice(0, at)}${quick}\n${body.slice(at)}`;
+	});
 };
 // When `event` is one of the page's own (and `only` holds), every name is written to the record, then read from the event.
 const kept = (values: Record<string, string>, only = "", also = "") => {
@@ -57,7 +51,11 @@ const number = (n: string) => `sanitizeNumber(${n})`,
 const or = (n: string, other: string) =>
 	`${n} !== null && ${n} !== void 0 ? ${n} : ${other}`;
 const NO_OTHER = "(relatedTarget === null || relatedTarget === void 0)";
-export const EDITS_L1: [string, RegExp, ((source: string) => string)[]][] = [
+export const EDITS_USER_EVENT: [
+	string,
+	RegExp,
+	((source: string) => string)[],
+][] = [
 	[
 		"event values",
 		/@testing-library\/user-event\/dist\/(cjs|esm)\/event\/createEvent\.js$/,

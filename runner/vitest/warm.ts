@@ -27,19 +27,15 @@ export const warm = (p: any, min: number): string[] => {
 			const named = Object.entries<any>(p.resolved)
 				.filter(([k]) => k.endsWith("\0" + spec))
 				.map(([, v]) => v?.id);
+			// A name that was not resolved may stand for any package: none is preloaded then. (Packages kept outside the program
+			// have no `id` and no `file`; a null answer, `undefined` in `named`, already matches each of them.)
+			const unknown = !want && !named.length;
 			for (const [url, o] of entries)
 				if (
 					(want && o.file && bare(o.file) === want) ||
 					named.includes(o.id) ||
 					url === "/@id/" + spec ||
-					(o.file &&
-						!want &&
-						o.file.includes("/packages/") &&
-						bare(o.file).endsWith(
-							spec!
-								.replace("@base-ui/", "/packages/")
-								.replace(/\/packages\/(\w+)/, "/packages/$1/src"),
-						))
+					(unknown && "externalize" in o)
 				)
 					mocked.add(url);
 		}
@@ -68,15 +64,6 @@ export const warm = (p: any, min: number): string[] => {
 		go(url);
 		for (const u of seen) uses.set(u, (uses.get(u) ?? 0) + 1);
 	}
-	if (process.env.WARM_SHOW)
-		console.log(
-			"test files",
-			tests.size,
-			"modules shared",
-			[...uses].filter(([, n]) => n >= min).length,
-			"left out as mocked or importing a mocked one",
-			[...uses].filter(([u, n]) => n >= min && mocked.has(u)).length,
-		);
 	const shared = [...uses]
 		.filter(
 			([u, n]) =>

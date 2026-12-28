@@ -300,7 +300,7 @@ export const run = async (
 	const flags: Flags & { globals?: string } = JSON.parse(
 			process.env.TESTOISE_FLAGS ?? "{}",
 		),
-		dir = process.env.OUT!;
+		dir = process.env.TESTOISE_RUN_DIR!;
 	const R: any = {
 		envs: {},
 		conds: {},
@@ -310,7 +310,7 @@ export const run = async (
 		pid: (p: number) => {
 			process.pid = p;
 		},
-		once: process.env.PER === "1",
+		once: process.env.TESTOISE_PER === "1",
 		go: null,
 		hold: null,
 		used: () => [],

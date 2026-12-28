@@ -25,7 +25,6 @@ module.exports = async (R, files, one) => {
 				proc_pidinfo: { args: [i32, i32, "u64", "ptr", i32], returns: i32 },
 				proc_pid_rusage: { args: [i32, i32, "ptr"], returns: i32 },
 				arc4random_buf: { args: ["ptr", "u64"], returns: "void" },
-				sleep: { args: [u32], returns: u32 },
 				lseek: { args: [i32, "i64", i32], returns: "i64" },
 				task_self_trap: { args: [], returns: u32 },
 				task_info: { args: [u32, i32, "ptr", "ptr"], returns: i32 },
@@ -110,22 +109,17 @@ module.exports = async (R, files, one) => {
 		},
 		footprint = linux ? linux.footprint : () => usage(9),
 		peak = linux ? linux.peak : () => usage(30);
-	// Until a copy says otherwise nothing can start a thread here (rewind.c). The settings for that are not for programs that tests start.
-	const gate = env.GATE
-		? dlopen(env.GATE, { gate: { args: [i32], returns: "void" } }).symbols.gate
-		: () => {};
-	delete env.GATE;
 	delete env.DYLD_INSERT_LIBRARIES;
 	delete env.LD_PRELOAD;
 	// The first whole run counts which packages the files load: the bookkeeping stays on for it. (What a copy has counted is told
 	// file by file below: a copy that is put back forgets it.)
-	R.once = env.PER === "1" && !env.USED && !env.TWICE;
-	const GO = env.GO;
-	delete env.GO;
-	const N = +env.COPIES,
-		PER = +(env.PER || 1),
-		LIMIT = +(env.LIMIT || Infinity),
-		out = env.OUT,
+	R.once = env.TESTOISE_PER === "1" && !env.TESTOISE_USED;
+	const GO = env.TESTOISE_GO;
+	delete env.TESTOISE_GO;
+	const N = +env.TESTOISE_COPIES,
+		PER = +(env.TESTOISE_PER || 1),
+		LIMIT = +(env.TESTOISE_LIMIT || Infinity),
+		out = env.TESTOISE_RUN_DIR,
 		st = new Int32Array(1),
 		live = new Map();
 	// Pages this process has written that it shared with its parent (TASK_EVENTS_INFO). "footprint" also counts pages a copy
@@ -152,29 +146,32 @@ module.exports = async (R, files, one) => {
 		kinds.get(k).push(p);
 	}
 	const sets = [...kinds.values()].sort((a, b) => b.length - a.length),
-		group = (l, PER = env.REWIND ? 1 : +(env.PER || 1)) =>
+		group = (l, PER = env.TESTOISE_REWIND ? 1 : +(env.TESTOISE_PER || 1)) =>
 			Array.from({ length: Math.ceil(l.length / PER) }, (_, i) =>
 				l.slice(i * PER, i * PER + PER),
 			);
 	// Every large set is held, not only the largest: each in a process of its own, one after the other, the set with the
 	// slowest file first. The files of the small sets come last, each in a copy of the bare program.
-	const HELD = +(env.HELD || 8);
 	let big =
-		env.HOLD === "0"
+		env.TESTOISE_HOLD === "0"
 			? []
 			: sets
-					.filter((l, i) => !i || l.length >= HELD)
+					.filter((l, i) => !i || l.length >= 8)
 					.sort((a, b) => files.indexOf(a[0]) - files.indexOf(b[0]));
 	const fresh = sets.filter((l) => !big.includes(l)).flatMap((l) => group(l));
 	let held = [],
 		line = -1,
 		board = 0;
 	// Copies that live on: the files waiting are on a board all copies share (board.c). COPIES files run at a time; SPARE more copies are there, so that the next file is loaded while the
-	// others run and the copy of the one before puts its memory back. PLACE_FREE: one place is taken by a worker outside this program until that file is there.
-	let away = env.PLACE_FREE ? 1 : 0;
-	const SPARE = env.REWIND ? +(env.SPARE || 1) : 0,
-		needs = env.NEEDS ? JSON.parse(fs.readFileSync(env.NEEDS, "utf8")) : {},
-		times = env.TIMES ? JSON.parse(fs.readFileSync(env.TIMES, "utf8")) : {};
+	// others run and the copy of the one before puts its memory back. TESTOISE_PLACE_FREE: one place is taken by a worker outside this program until that file is there.
+	let away = env.TESTOISE_PLACE_FREE ? 1 : 0;
+	const SPARE = env.TESTOISE_REWIND ? +(env.TESTOISE_SPARE || 1) : 0,
+		needs = env.TESTOISE_NEEDS
+			? JSON.parse(fs.readFileSync(env.TESTOISE_NEEDS, "utf8"))
+			: {},
+		times = env.TESTOISE_TIMES
+			? JSON.parse(fs.readFileSync(env.TESTOISE_TIMES, "utf8"))
+			: {};
 	let free = Array.from({ length: N + SPARE }, (_, i) => i + 1),
 		bare = false;
 	// Otherwise the line of files waiting: their numbers in a file whose read position the parent and all copies share, as forks do.
@@ -186,8 +183,8 @@ module.exports = async (R, files, one) => {
 		);
 		line = fs.openSync(out + "/line" + k, "r");
 	};
-	// For the tests of the runner: CRASHTEST=<where>:<part of a file's name>[:<mark file>] ends the copy there, as a crash would (with a mark file: the first time only).
-	const [at, of, mark] = (env.CRASHTEST || "").split(":"),
+	// For the tests of the runner: TESTOISE_CRASHTEST=<where>:<part of a file's name>[:<mark file>] ends the copy there, as a crash would (with a mark file: the first time only).
+	const [at, of, mark] = (env.TESTOISE_CRASHTEST || "").split(":"),
 		crash = (here, f) => {
 			if (at !== here || !f?.includes(of)) return;
 			if (mark)
@@ -222,12 +219,12 @@ module.exports = async (R, files, one) => {
 			? RW.board_left() > 0
 			: line >= 0 && Number(c.lseek(line, 0, 1)) < 4 * held.length;
 	// With no more files than places each gets a copy of its own: nothing to put back, so no memory list and no snapshot (20 ms of a run of one file).
-	const single = !env.VERIFY && files.length <= N;
+	const single = !env.TESTOISE_VERIFY && files.length <= N;
 	let made = 0,
 		early = 0;
-	// REWIND: a copy lives on. After each file its memory is put back as it was before the first one (rewind.c).
-	const RW = env.REWIND
-			? dlopen(env.REWIND, {
+	// TESTOISE_REWIND: a copy lives on. After each file its memory is put back as it was before the first one (rewind.c).
+	const RW = env.TESTOISE_REWIND
+			? dlopen(env.TESTOISE_REWIND, {
 					list: { args: [], returns: i32 },
 					snap: { args: [], returns: i32 },
 					back: { args: [i32], returns: "void" },
@@ -253,7 +250,6 @@ module.exports = async (R, files, one) => {
 					board_pages: { args: [i32, i32], returns: "void" },
 					board_most: { args: [], returns: i32 },
 					board_top: { args: [], returns: i32 },
-					board_times: { args: [], returns: "ptr" },
 				}).symbols
 			: null,
 		{ symbols: x } = linux
@@ -446,15 +442,14 @@ module.exports = async (R, files, one) => {
 	const wait = () => {
 		if (!away) return reap();
 		reap(true);
-		if (fs.existsSync(env.PLACE_FREE)) away = 0;
+		if (fs.existsSync(env.TESTOISE_PLACE_FREE)) away = 0;
 		else Bun.sleepSync(3);
 	};
 	// While a worker outside the program has a place, the copy that would only wait for it is not made yet. (RW: the set's process has away = 0, so it looks itself.)
 	const taken = () =>
-		!env.EAGER &&
-		!!env.PLACE_FREE &&
+		!!env.TESTOISE_PLACE_FREE &&
 		live.size >= N + SPARE - 1 &&
-		!fs.existsSync(env.PLACE_FREE);
+		!fs.existsSync(env.TESTOISE_PLACE_FREE);
 	const room = () => {
 		if (!board) {
 			while (live.size >= N + SPARE - away) wait();
@@ -469,7 +464,9 @@ module.exports = async (R, files, one) => {
 		}
 	};
 	let alone = false;
-	const beat = env.BEATS ? require("./beat.cjs")(env.BEATS) : null;
+	const beat = env.TESTOISE_BEATS
+		? require("./beat.cjs")(env.TESTOISE_BEATS)
+		: null;
 	R.beat = beat;
 	const helpers = require("./helpers.cjs");
 	helpers.arm();
@@ -493,11 +490,11 @@ module.exports = async (R, files, one) => {
 			linux.ready = true;
 		}
 		// A copy has only the thread that made it. Another one at work here would leave it half-done data, or a lock nobody opens.
-		// See helpers.cjs. A parent that has loaded nothing but the program itself (HOLD=0) has no other way left.
+		// See helpers.cjs. A parent that has loaded nothing but the program itself (TESTOISE_HOLD=0) has no other way left.
 		if (!alone) {
 			alone = true;
 			const busy = helpers.busy();
-			if (busy.length && env.HOLD !== "0") {
+			if (busy.length && env.TESTOISE_HOLD !== "0") {
 				fs.writeFileSync(
 					out + "/helpers",
 					(R.blame ?? "what was loaded ahead") + "\n" + busy.join(", "),
@@ -515,20 +512,14 @@ module.exports = async (R, files, one) => {
 			pid = c.fork();
 		if (pid === 0) {
 			become(base, slot);
-			gate(0);
 			let n = 0;
 			if (RW && !bare && !single) {
 				const had = new Set(open());
-				if (env.VERIFY) RW.verify(1);
+				if (env.TESTOISE_VERIFY) RW.verify(1);
 				n = RW.snap();
 				if (n < 0) throw new Error("rewind: " + n);
 				if (n) {
 					RW.board_pages(slot, Number(RW.stat_(22)));
-					if (env.FP)
-						fs.appendFileSync(
-							env.FP,
-							`back ${slot} need ${Math.round(Number(RW.stat_(22)) * 0.016384)} now ${footprint()}\n`,
-						);
 					again(had);
 					const seed = new Uint32Array(1);
 					x.getentropy(ptr(seed), 4);
@@ -595,41 +586,27 @@ module.exports = async (R, files, one) => {
 			proc.chdir(home);
 			proc.umask(mask); // before anything is written: a file may have left another folder or mask behind, and the kernel keeps both
 			r.peak = peak();
-			if (env.TL)
-				fs.appendFileSync(
-					env.TL,
-					`${(performance.timeOrigin + R.now()).toFixed(1)} ${Math.round(r.all)} ${env.JEST_WORKER_ID} ${me.base.split("/").pop()} ${board ? held.length : 0} ${r.peak} ${r.name}\n`,
-				);
 			fs.writeSync(jsonFd, JSON.stringify(r) + "\n");
 			crash("done", r.name);
 			// The first whole run counts which packages the files load: told file by file, as a copy that is put back forgets what it has counted.
-			if (env.USED)
+			if (env.TESTOISE_USED)
 				fs.appendFileSync(me.base + ".used", JSON.stringify(R.used()) + "\n");
 			// A file that made a huge buffer (oxlint's rule tester: 2 GB, almost none of it used) leaves the engine thinking that much
 			// is in use: it would hardly clean up any more and the next file would pile up garbage (1.1 GB instead of 0.26).
 			if (RW && !bare && !single) {
-				if (env.FP)
-					fs.appendFileSync(
-						env.FP,
-						`end ${me.slot} ${footprint()} ${r.name.split("/").pop()}\n`,
-					);
 				// Threads started while the file ran (the engine's helpers for clean-ups, a native library's) end here; should one stay, this copy makes place for a new one.
 				const n = RW.threads();
-				if (n > 1 && env.TRACE) {
+				if (n > 1 && env.TESTOISE_TRACE) {
 					fs.writeSync(2, "AFTER " + r.name + "\n");
 					RW.names();
 				}
 				const left = n > 1 ? RW.quiet() : 0;
 				if (waiting() && !left) {
 					if (board)
-						RW.press(
-							RW.board_mem(me.slot, footprint()) > +(env.PRESS || 137 * N)
-								? 1
-								: 0,
-						);
+						RW.press(RW.board_mem(me.slot, footprint()) > 137 * N ? 1 : 0);
 					RW.back(me.n + 1);
 				}
-				if (env.TRACE) {
+				if (env.TESTOISE_TRACE) {
 					const q = (i) => Number(RW.stat_(i)),
 						k = me.n || 1;
 					fs.writeSync(
@@ -648,15 +625,6 @@ module.exports = async (R, files, one) => {
 				break;
 			f = take(me);
 			if (!f) break;
-		}
-		if (env.ENDS)
-			fs.writeSync(
-				2,
-				`copy ${me.base.split("/").pop()} ends at ${Math.round(R.now() - me.born)} ms with ${footprint()} MB\n`,
-			);
-		if (env.PAUSE) {
-			fs.writeSync(2, "PAUSE " + c.getpid() + "\n");
-			c.sleep(+env.PAUSE);
 		}
 		count();
 		c._exit(0);
@@ -714,12 +682,12 @@ module.exports = async (R, files, one) => {
 		for (const set of sides)
 			set.sort((a, b) => (times[b] ?? 40) - (times[a] ?? 40));
 		held = sides.flat();
-		const budget = +(env.BUDGET || (SPARE > 1 ? 120 : 130) * N);
+		const budget = (SPARE > 1 ? 120 : 130) * N;
 		board = RW.board(
 			held.length,
 			N - away,
-			away ? Math.max(budget - +(env.OUTSIDE || 100), 100) : budget,
-			env.AHEAD === "0" ? 0 : SPARE,
+			away ? Math.max(budget - +(env.TESTOISE_OUTSIDE || 100), 100) : budget,
+			SPARE,
 		);
 		const l = new Int32Array(toArrayBuffer(board, 0, 32 * held.length));
 		sides.forEach((set, g) => {
@@ -731,7 +699,7 @@ module.exports = async (R, files, one) => {
 		const look = (last) => {
 			const pid = c.waitpid(-1, ptr(st), away || !last ? 1 : 0),
 				g = running.get(pid);
-			if (away && fs.existsSync(env.PLACE_FREE)) {
+			if (away && fs.existsSync(env.TESTOISE_PLACE_FREE)) {
 				away = 0;
 				RW.board_lanes(N, budget);
 			}
@@ -760,22 +728,6 @@ module.exports = async (R, files, one) => {
 			while (running.size) look(true);
 			if (bad) c._exit(bad);
 			count();
-			if (env.EV) {
-				const t = new BigUint64Array(
-					toArrayBuffer(RW.board_times(), 0, 48 * held.length),
-				);
-				fs.writeFileSync(
-					env.EV,
-					JSON.stringify(
-						held.map((p, i) => [
-							p,
-							needs[p] ?? 40,
-							times[p] ?? 0,
-							...Array.from(t.subarray(6 * i, 6 * i + 6), Number),
-						]),
-					),
-				);
-			}
 			fs.writeFileSync(
 				out + "/needs",
 				JSON.stringify(
@@ -831,8 +783,9 @@ module.exports = async (R, files, one) => {
 	}
 	require("./prime.cjs")(); // before any of the project's code: see there
 	if (
-		env.WARM &&
-		(await R.warm(JSON.parse(fs.readFileSync(env.WARM, "utf8")))) === false
+		env.TESTOISE_WARM &&
+		(await R.warm(JSON.parse(fs.readFileSync(env.TESTOISE_WARM, "utf8")))) ===
+			false
 	)
 		c._exit(6); // what an earlier run has learnt is wrong: begin again without it
 	let inCopy;
@@ -843,9 +796,9 @@ module.exports = async (R, files, one) => {
 			c._exit(3);
 		}
 		// Libraries that tests of the last run loaded while they ran (a native add-on): loaded here once, they are there for every copy. A copy that loads one itself can't be used again.
-		if (RW && env.LIBS) {
+		if (RW && env.TESTOISE_LIBS) {
 			const had = RW.threads();
-			for (const l of JSON.parse(env.LIBS))
+			for (const l of JSON.parse(env.TESTOISE_LIBS))
 				if (
 					fs.existsSync(l) ||
 					l.startsWith("/usr/lib/") ||
@@ -858,7 +811,7 @@ module.exports = async (R, files, one) => {
 			}
 		}
 		// What loading has left behind is cleaned up once here, not in every copy: without it each copy's first clean-up goes through the parent's garbage and writes to its pages.
-		if (env.NOGC === undefined) Bun.gc(true);
+		Bun.gc(true);
 		inCopy = spread();
 		if (!inCopy) ended();
 		return take(inCopy) ?? (count(), c._exit(0));

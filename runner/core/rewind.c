@@ -23,9 +23,6 @@
 #define PAGE 16384ull
 #define MAXR 16384
 #define PIECE 256 // pages
-#ifndef HOTSKIP
-#define HOTSKIP 0 // 3: a page most files change is copied back without looking, but for one time in four. Costs 90 MB on whole Sentry: such pages never cool
-#endif
 #ifndef STEP
 #define STEP 64 // pages asked about at once, at most
 #endif
@@ -68,7 +65,7 @@ static uint64_t us(uint64_t t) { static mach_timebase_info_data_t tb; if (!tb.de
 static void lost(const char *what) { char q[80]; write(2, q, snprintf(q, sizeof q, "REWIND: %s failed\n", what)); _exit(97); } // rather no answer than a wrong one
 // The file before did something that can't be put back: the copy ends, the caller starts another. Nothing is lost, its results are written.
 static void end(const char *what, uint64_t a, int tag) { char q[1200]; write(2, q, snprintf(q, sizeof q, "REWIND ends here: %s, %llx tag %d, after %llu\n", what, a, tag, S->back));
-  struct rusage_info_v6 u; const char *out = getenv("OUT"); if (out && !proc_pid_rusage(getpid(), RUSAGE_INFO_V6, (rusage_info_t *)&u)) { snprintf(q, sizeof q, "%s/work", out); int f = open(q, O_WRONLY | O_APPEND | O_CREAT, 0644); if (f >= 0) { write(f, q, snprintf(q, sizeof q, "%llu %llu %llu %llu %llu %llu %llu\n", u.ri_instructions / 1000000, u.ri_cycles / 1000000, u.ri_user_time / 1000000, u.ri_system_time / 1000000, u.ri_user_ptime / 1000000, u.ri_system_ptime / 1000000, u.ri_pcycles / 1000000)); close(f); } }
+  struct rusage_info_v6 u; const char *out = getenv("TESTOISE_RUN_DIR"); if (out && !proc_pid_rusage(getpid(), RUSAGE_INFO_V6, (rusage_info_t *)&u)) { snprintf(q, sizeof q, "%s/work", out); int f = open(q, O_WRONLY | O_APPEND | O_CREAT, 0644); if (f >= 0) { write(f, q, snprintf(q, sizeof q, "%llu %llu %llu %llu %llu %llu %llu\n", u.ri_instructions / 1000000, u.ri_cycles / 1000000, u.ri_user_time / 1000000, u.ri_system_time / 1000000, u.ri_user_ptime / 1000000, u.ri_system_ptime / 1000000, u.ri_pcycles / 1000000)); close(f); } }
   _exit(98); }
 static int own(uint64_t a) { for (int i = 0; i < S->owns; i++) if (a >= S->own[i][0] && a < S->own[i][0] + S->own[i][1]) return 1; return 0; }
 typedef struct { uint64_t a, n; struct vm_region_submap_short_info_64 i; int nested; } Now;
@@ -97,13 +94,6 @@ int quiet(void) {
       s.__x[2] = th[i]; arm_thread_state64_set_pc_fptr(s, leave); if (thread_set_state(th[i], ARM_THREAD_STATE64, (thread_state_t)&s, ARM_THREAD_STATE64_COUNT)) lost("send"); thread_resume(th[i]); }
     mach_port_deallocate(TASK, th[i]); }
   mach_port_deallocate(TASK, me); vm_deallocate(TASK, (vm_address_t)th, n * sizeof(*th)); int left; for (uint64_t t = NOW; (left = threads() - 1) && us(NOW - t) < 20000;) sched_yield(); return left; }
-// The engine marks with several threads if it may, and starts them when a clean-up first has enough to do. The parent must not have any: a fork brings none along, and the
-// copy would believe they are there. The engine does without a thread that the system refuses, and asks again the next time, so the parent is refused every one (GATE) and a copy none.
-// This works through dyld's own table for replacing a function, which it reads when this library is there from the start (DYLD_INSERT_LIBRARIES).
-static int shut = -1;
-static int create(pthread_t *t, const pthread_attr_t *a, void *(*f)(void *), void *x) { if (shut < 0) shut = getenv("GATE") != 0; return shut ? EAGAIN : pthread_create(t, a, f, x); }
-__attribute__((used, section("__DATA,__interpose"))) static const struct { const void *to, *from; } way = { create, pthread_create };
-void gate(int closed) { shut = closed; }
 // For testing: the names of the other threads.
 void names(void) { thread_act_array_t th; mach_msg_type_number_t n = 0; if (task_threads(TASK, &th, &n)) return; for (unsigned i = 0; i < n; i++) { thread_extended_info_data_t e; mach_msg_type_number_t c = THREAD_EXTENDED_INFO_COUNT; if (!thread_info(th[i], THREAD_EXTENDED_INFO, (thread_info_t)&e, &c)) { char q[200]; write(2, q, snprintf(q, sizeof q, "THREAD %u '%s' state %d\n", i, e.pth_name, e.pth_run_state)); } mach_port_deallocate(TASK, th[i]); } }
 uint64_t stat_(int i) { uint64_t v[] = { S->back, us(S->all), us(S->asking), us(S->copying), S->copied, S->zeroed, S->unmapped, S->remapped, S->asked, S->count, us(S->worst), S->full, us(S->snapped), S->again, us(S->parts[0]), us(S->parts[1]), us(S->parts[2]), S->idle, S->renewed, S->reopened, kept, S->dropped, S->need }; return S ? v[i] : 0; }
@@ -114,26 +104,17 @@ static void scan(Region *r, vm_region_top_info_data_t t, int depth) {
 // Memory the program frees is kept until the rewind. It would tell the kernel which pages it can do without, and those leave the kernel's count, so that the count no longer says whether something new was written.
 // No program can rely on what such a page holds afterwards, so doing nothing is one of the allowed answers.
 static int keep(void *a, size_t n, int how) {
-#ifdef DEBUGKEEP
-  { char q[120]; write(2, q, snprintf(q, sizeof q, "KEEP %p %zu KB how %d\n", a, n >> 10, how)); }
-#endif
   return how == MADV_FREE || how == MADV_FREE_REUSABLE || how == MADV_FREE_REUSE || how == MADV_DONTNEED || how == MADV_CAN_REUSE ? 0 : madvise(a, n, how); }
 static void hold(void) {
   const struct mach_header_64 *h = (void *)_dyld_get_image_header(0); static const char *in[][2] = { { "__DATA_CONST", "__got" }, { "__DATA", "__got" }, { "__DATA", "__la_symbol_ptr" } };
   for (int i = 0; i < 3; i++) { unsigned long n = 0; void **p = (void **)getsectiondata(h, in[i][0], in[i][1], &n);
-#ifdef DEBUGSURE
-    { char q[200]; write(2, q, snprintf(q, sizeof q, "HOLD %s %s,%s at %p size %lu, madvise %p\n", _dyld_get_image_name(0), in[i][0], in[i][1], p, n, (void *)madvise)); }
-#endif
     for (unsigned long j = 0; p && j < n / sizeof *p; j++) if (p[j] == (void *)madvise) {
         uint64_t page = (uint64_t)&p[j] & ~(PAGE - 1); int shut = i == 0; if (shut && mach_vm_protect(TASK, page, PAGE, 0, VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY)) return;
         p[j] = (void *)keep; kept++; if (shut) mach_vm_protect(TASK, page, PAGE, 0, VM_PROT_READ); } }
-#ifdef DEBUGSURE
-  { char q[60]; write(2, q, snprintf(q, sizeof q, "HELD %d\n", kept)); }
-#endif
 }
 // Lists the memory there is. A parent does it before it makes copies, so that each copy only has to add what it has written itself.
 int list(void) {
-  if (!S) { if (!getenv("NOHOLD")) hold(); mach_vm_address_t a = 0; if (mach_vm_allocate(TASK, &a, sizeof(State), VM_FLAGS_ANYWHERE)) return -1; S = (State *)a; S->own[S->owns][0] = a; S->own[S->owns++][1] = sizeof(State); us(1); }
+  if (!S) { hold(); mach_vm_address_t a = 0; if (mach_vm_allocate(TASK, &a, sizeof(State), VM_FLAGS_ANYWHERE)) return -1; S = (State *)a; S->own[S->owns][0] = a; S->own[S->owns++][1] = sizeof(State); us(1); }
   int olds = S->listed ? S->count : 0, o = 0; if (olds) memcpy(S->old, S->r, olds * sizeof(Region)); else S->pages = 0;
   S->count = 0; Now w = { 0 }; for (; look(&w); w.a += w.n) { if (own(w.a)) continue; if (S->count == MAXR) return -2;
     Region *r = &S->r[S->count++]; *r = (Region){ .a = w.a, .n = w.n, .prot = w.i.protection, .max = w.i.max_protection, .tag = w.i.user_tag, .share = w.i.share_mode, .before = w.i.object_id, .object = w.i.object_id, .file = w.i.external_pager };
@@ -172,15 +153,9 @@ int snap(void) {
   // Everything this function still writes to the stack or its own data after a view is made is written after the snapshot; it holds nothing the caller needs.
   int k = save(S->ctx); if (k) return k;
   for (int i = 0; i < S->count; i++) { Region *r = &S->r[i]; if (r->kind != USED && r->kind != SHUT) continue; mach_vm_address_t v = r->view; vm_prot_t c, m; if (mach_vm_remap(TASK, &v, r->n, 0, VM_FLAGS_FIXED | VM_FLAGS_OVERWRITE, TASK, r->a, TRUE, &c, &m, VM_INHERIT_NONE)) return -6; }
-#ifdef DEBUGAREAS
-  for (int i = 0; i < S->count; i++) { Region *r = &S->r[i]; char q[200]; write(2, q, snprintf(q, sizeof q, "AREA %llx pages %llu tag %d kind %d prot %d max %d share %d file %d odd %d locked %d\n", r->a, r->n / PAGE, r->tag, r->kind, r->prot, r->max, r->share, r->file, r->odd, LOCKED(r))); }
-#endif
   S->images = _dyld_image_count(); vm(&S->reusable, &S->compressed); S->snapped = NOW - t0; return 0; }
 // Puts the marked pages from..to of r back, and finds the ones not marked yet: all of them (some = -1), or as many as the kernel counted.
 static void find(Region *r, uint64_t from, uint64_t to, int64_t some, int all) { if (!some) return; uint64_t t = NOW; S->full++;
-#ifdef DEBUGFIND
-  uint64_t asked0 = S->asked; int64_t some0 = some; uint32_t seen0 = r->seen;
-#endif
  uint8_t *m = S->mark + r->first;
   // Pages that are marked already need no question. Allocators fill an area from one end, so the pieces that are partly marked come first, then the ones right behind marked ones, then the rest.
   // A piece is asked about in runs: pages known already are left out, but for gaps of up to GAP, which cost less than another call.
@@ -194,9 +169,6 @@ static void find(Region *r, uint64_t from, uint64_t to, int64_t some, int all) {
         if (is || d & VM_PAGE_QUERY_PAGE_PAGED_OUT || (m[q] & WAS && (all || !(d & VM_PAGE_QUERY_PAGE_PRESENT)))) { m[q] = WARMER(m[q]) | MINE | NEW | ONCE; r->seen++; if (is && some > 0) some--; } }
       k = e; } }
   if (some > 0) S->unsure = 1;
-#ifdef DEBUGFIND
-  { char q[200]; write(2, q, snprintf(q, sizeof q, "FIND %llu: tag %d kind %d file %d %llu pages at %llx, seen %u -> %u, some %lld all %d asked %llu us %llu\n", S->back, r->tag, r->kind, r->file, r->n / PAGE, r->a, seen0, r->seen, some0, all, S->asked - asked0, us(NOW - t))); }
-#endif
   S->asking += NOW - t; }
 // Equal? Stops at the first difference; to = 0 asks for zeros.
 static int same(const uint8_t *a, const uint8_t *b) { for (int i = 0; i < PAGE; i += 128) { uint8x16x4_t x = vld1q_u8_x4(a + i), y = vld1q_u8_x4(a + i + 64); if (b) { uint8x16x4_t u = vld1q_u8_x4(b + i), v = vld1q_u8_x4(b + i + 64); for (int k = 0; k < 4; k++) { x.val[k] = veorq_u8(x.val[k], u.val[k]); y.val[k] = veorq_u8(y.val[k], v.val[k]); } }
@@ -209,7 +181,7 @@ static int fill(Region *r, uint64_t from, uint64_t to) { uint64_t t = NOW, used 
   for (uint64_t p = from; p < to; p++) { if (m[p] & MINE) { if (HOT(m[p])) hot++; else cold++; } else m[p] = COOLER(m[p]); }
   if (from == 0 && to == r->n / PAGE && cold > (S->press ? PRESSED : KEEPMORE + hot)) { S->need += hot + cold; for (uint64_t p = 0; p < to; p++) m[p] &= ~NEW; renew(r); S->dropped += hot + cold; S->copying += NOW - t; return 1; }
   for (uint64_t p = from; p < to; p++) if (m[p] & MINE) { uint8_t *at = (uint8_t *)(r->a + p * PAGE), *old = m[p] & WAS || r->file ? (uint8_t *)(r->view + p * PAGE) : 0;
-      if ((!HOTSKIP || !HOT(m[p]) || m[p] & NEW || !((S->back + p) & HOTSKIP)) && same(at, old)) { idle++; m[p] = m[p] & NEW ? m[p] & ~NEW : COOLER(m[p]); continue; }
+      if (same(at, old)) { idle++; m[p] = m[p] & NEW ? m[p] & ~NEW : COOLER(m[p]); continue; }
       m[p] = m[p] & NEW ? m[p] & ~NEW : WARMER(m[p]); used++; if (old) { copy(at, old); S->copied++; } else { memset(at, 0, PAGE); S->zeroed++; }
       if (r->prot & VM_PROT_EXECUTE) sys_icache_invalidate(at, PAGE); }
   S->need += used; S->idle += idle; S->copying += NOW - t; return 0; }
@@ -221,10 +193,6 @@ static void check(int k) { int bad = 0; for (int i = 0; i < S->count; i++) { Reg
         if (wrong < 3) { char q[900]; const uint32_t *is = (void *)to, *was = (void *)(r->view + (p + j) * PAGE); int l = snprintf(q, sizeof q, "NOT BACK words pid %d page %llu mark %d flags %x sure %d whole %d had %u seen %u:", getpid(), p + j, S->mark[r->first + p + j], S->disp[j], S->sure, S->whole, r->had, r->seen), all = 0; for (int c = 0; c < PAGE / 4; c++) if (is[c] != was[c]) { all++; if (l < 780) l += snprintf(q + l, sizeof q - l, " +%x %x was %x", c * 4, is[c], was[c]); } l += snprintf(q + l, sizeof q - l, " | %d words\n", all); write(2, q, l); }
         memcpy(to, (void *)(r->view + (p + j) * PAGE), PAGE); } }
       else if (S->disp[j] & THERE && (to[0] || memcmp(to, to + 1, PAGE - 1))) { if (!extra++ && !wrong) first = (uint64_t)to; memset(to, 0, PAGE); } } }
-#ifdef DEBUGGHOST
-    if (r->kind == USED && r->seen) { uint64_t ghost = 0, missed = 0, gp = 0, mp = 0; int gd = 0, md = 0, gm = 0, mm = 0; for (uint64_t p = 0, all = r->n / PAGE; p < all; p += 4096) { uint64_t n = all - p < 4096 ? all - p : 4096; ask(r->a + p * PAGE, n); for (uint64_t j = 0; j < n; j++) { int d = S->disp[j], m = S->mark[r->first + p + j]; if (m & MINE && !(d & VM_PAGE_QUERY_PAGE_COPIED)) { if (!ghost++) { gp = p + j; gd = d; gm = m; } } if (!(m & MINE) && d & VM_PAGE_QUERY_PAGE_COPIED) { if (!missed++) { mp = p + j; md = d; mm = m; } } } }
-      if (ghost || missed) { vm_region_top_info_data_t t = top(r->a); char q[300]; write(2, q, snprintf(q, sizeof q, "GHOST rewind %d sure %d region %llx tag %d: seen %u private %u | marked but not copied %llu (first %llu flags %x mark %d) | copied but not marked %llu (first %llu flags %x mark %d)\n", k, S->sure, r->a, r->tag, r->seen, t.private_pages_resident, ghost, gp, gd, gm, missed, mp, md, mm)); } }
-#endif
     if ((wrong || extra) && bad++ < 6) { char q[260]; Now w = { .a = r->a }; look(&w); vm_region_top_info_data_t t = top(r->a); write(2, q, snprintf(q, sizeof q, "NOT BACK in rewind %d: region %llx %llu KB tag %d kind %d: %llu pages, %llu not zero, first %llx; now %llx %llu KB share %d depth %d object %x was %x, private %u seen %u\n", k, r->a, r->n >> 10, r->tag, r->kind, wrong, extra, first, w.a, w.n >> 10, w.i.share_mode, w.i.shadow_depth, w.i.object_id, r->object, t.private_pages_resident, r->seen)); } } }
 static int VERIFY;
 void verify(int on) { VERIFY = on; }
@@ -275,13 +243,10 @@ static void pass(void) {
       uint64_t y = w.a + w.n, to = y < e ? y : e; mend(r, a, to, &w); a = done = to; if (y <= e) NEXT; } } }
 static void put(int k) {
   if (_dyld_image_count() != S->images) { // the loader's own list lies in memory only it can write. Which libraries: so that the next run can load them before it makes copies.
-    char q[1200]; const char *out = getenv("OUT"); int f = -1; if (out) { snprintf(q, sizeof q, "%s/libs", out); f = open(q, O_WRONLY | O_APPEND | O_CREAT, 0644); }
+    char q[1200]; const char *out = getenv("TESTOISE_RUN_DIR"); int f = -1; if (out) { snprintf(q, sizeof q, "%s/libs", out); f = open(q, O_WRONLY | O_APPEND | O_CREAT, 0644); }
     for (uint32_t i = S->images; f >= 0 && i < _dyld_image_count(); i++) write(f, q, snprintf(q, sizeof q, "%s\n", _dyld_get_image_name(i)));
     end("a library was loaded", 0, 0); }
   uint64_t t0 = NOW, reusable, compressed; vm(&reusable, &compressed); S->whole = compressed == S->compressed && kept; S->sure = reusable == S->reusable && compressed == S->compressed; S->unsure = 0; S->need = 0;
-#ifdef DEBUGSURE
-  { char q[200]; write(2, q, snprintf(q, sizeof q, "SURE %llu: %d reusable %+lld KB compressed %+lld KB\n", S->back, S->sure, ((long long)reusable - (long long)S->reusable) / 1024, ((long long)compressed - (long long)S->compressed) / 1024)); }
-#endif
   // Machine code the engine wrote lies in memory a thread may only write after saying so (MAP_JIT); putting it back writes there.
   pthread_jit_write_protect_np(0);
   pass();
@@ -290,9 +255,6 @@ static void put(int k) {
   if (VERIFY) check(k);
   pthread_jit_write_protect_np(1);
   uint64_t t = NOW - t0; S->back++; S->all += t; if (t > S->worst) S->worst = t;
-#ifdef DEBUGTIME
-  { char q[200]; write(2, q, snprintf(q, sizeof q, "TIME %llu: all %llu asking %llu filling %llu count %llu areas %d sure %d again %d copied %llu zeroed %llu idle %llu dropped %llu need %llu\n", S->back, us(t), us(S->asking), us(S->copying), us(S->parts[1]), S->count, S->sure, S->unsure, S->copied, S->zeroed, S->idle, S->dropped, S->need)); }
-#endif
   load(S->ctx, k); }
 void press(int on) { S->press = on; } // the copies together hold more than they should (board_mem)
 void back(int k) { on(S->stack + sizeof S->stack - 64, put, k); }

@@ -1,7 +1,7 @@
 // Object.freeze of a record and Object.preventExtensions of one, answered inside the compiled program. Both write only the header of the
 // object, exactly as the engine's own functions do (Object::tryFreezeFields, Object::setIntegrity for a record without added names); everything
 // else goes the old way. The stubs are written into the built program, in the unused zeros before the regular expressions' code. Nothing is done
-// when the helpers or Bun are not the ones known here. FREEZE_STUB=0 turns it off, FREEZE_STUB=say tells what was done.
+// when the helpers or Bun are not the ones known here. TESTOISE_FREEZE_STUB=0 turns it off, TESTOISE_FREEZE_STUB=say tells what was done.
 import {
 	chmodSync,
 	closeSync,
@@ -114,7 +114,7 @@ function bunIsKnown() {
 }
 
 export function freezeStub(file: string) {
-	const how = process.env.FREEZE_STUB;
+	const how = process.env.TESTOISE_FREEZE_STUB;
 	if (how === "0" || !bunIsKnown()) return;
 	const data = readFileSync(file),
 		say = (s: string) =>

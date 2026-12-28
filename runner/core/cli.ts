@@ -26,6 +26,7 @@ import {
 import { createRequire } from "module";
 import { cpus } from "os";
 import { basename, dirname, relative, resolve } from "path";
+import { AGENTS } from "./agents.cjs";
 import { alikeStub } from "./alikestub";
 import { readMods } from "./bundle";
 import { abandoned, keep, ran, takeAlong } from "./called-off";
@@ -281,10 +282,14 @@ const unsupported = (w: any) =>
 const written = () => settings().written;
 // What CI, -u and --silent mean is decided by this run, not by the one that built the program. All processes of the run read it here.
 const ci = flags.ci ?? isCI(process.env);
-process.env.SNAPSHOTS = flags.updateSnapshot ? "all" : ci ? "none" : "new";
+process.env.TESTOISE_SNAPSHOTS = flags.updateSnapshot
+	? "all"
+	: ci
+		? "none"
+		: "new";
 if (flags.testNamePattern !== undefined)
-	process.env.GREP = flags.testNamePattern;
-if (flags.testTimeout) process.env.TIMEOUT = String(flags.testTimeout);
+	process.env.TESTOISE_GREP = flags.testNamePattern;
+if (flags.testTimeout) process.env.TESTOISE_TIMEOUT = String(flags.testTimeout);
 if (flags.colors || (flags.colors !== false && process.stderr.isTTY))
 	process.env.FORCE_COLOR ??= "1";
 const asNumber = (w: string | number | undefined) =>
@@ -313,9 +318,9 @@ const now = () => performance.now(),
 	};
 if (other) env.TESTOISE_PAGE = other;
 else delete env.TESTOISE_PAGE;
-env.OLD_STYLES = process.env.OLD_STYLES ?? dir + "/oldstyles";
+env.TESTOISE_OLD_STYLES = process.env.TESTOISE_OLD_STYLES ?? dir + "/oldstyles";
 // --v8: the tests check V8's error texts and stack traces (skin.ts, v8.cjs).
-if (v8) process.env.V8_SKIN = env.V8_SKIN = "1";
+if (v8) process.env.TESTOISE_V8_SKIN = env.TESTOISE_V8_SKIN = "1";
 const read = (f: string) => JSON.parse(readFileSync(dir + "/" + f, "utf8"));
 
 const failed = (said: string): never => {
@@ -350,21 +355,7 @@ const told = (run: {
 		verbose = flags.verbose ?? own.verbose ?? (run.total === 1 && !silent);
 	const { named, listeners } = reportersOf(own);
 	const color = !!+(env.FORCE_COLOR ?? "0"),
-		agent =
-			!named &&
-			[
-				"AI_AGENT",
-				"AUGMENT_AGENT",
-				"CLAUDE_CODE",
-				"CLAUDECODE",
-				"CODEX_SANDBOX",
-				"CODEX_THREAD_ID",
-				"CURSOR_AGENT",
-				"GEMINI_CLI",
-				"GOOSE_PROVIDER",
-				"OPENCODE",
-				"REPL_ID",
-			].some((k) => env[k]);
+		agent = !named && AGENTS.some((k) => env[k]);
 	// A project's own reporter beside Jest's default one (which we print ourselves until something needs Jest) is started late.
 	const late =
 		listeners &&
@@ -498,7 +489,7 @@ const collect = async (to: string, args: string[], more: object = {}) => {
 		rmSync(to + "/" + f, { force: true });
 	const said = (
 		await ran([...jest(to), ...args], {
-			env: { ...env, OUT_DIR: to, KEEP: dir, ...more },
+			env: { ...env, TESTOISE_OUT_DIR: to, TESTOISE_KEEP: dir, ...more },
 			stdout: "ignore",
 			stderr: "pipe",
 		})
@@ -546,7 +537,12 @@ const collectAll = async (to: string, n: number) => {
 					`--shard=${i + 1}/${n}`,
 				],
 				{
-					env: { ...env, OUT_DIR: at, KEEP: dir, CLAIMS: to + "/parts/claims" },
+					env: {
+						...env,
+						TESTOISE_OUT_DIR: at,
+						TESTOISE_KEEP: dir,
+						TESTOISE_CLAIMS: to + "/parts/claims",
+					},
 					stdout: "ignore",
 					stderr: "pipe",
 				},
@@ -605,7 +601,7 @@ const ourFiles = () => [
 	testoise + "/dist/dom/page.js",
 	testoise + "/dist/jest/environment.cjs",
 	...readdirSync(testoise + "/src/dom")
-		.filter((f) => /^edits.*\.ts$/.test(f))
+		.filter((f) => /^edit(s.*|-tools)\.ts$/.test(f))
 		.map((f) => testoise + "/src/dom/" + f),
 	testoise + "/src/host.ts",
 	core + "/memo.js",
@@ -693,13 +689,12 @@ const compile = async () => {
 	renameSync(dir + "/full.aot.new", dir + "/full.aot");
 };
 // In most runs nothing was edited: then the program that is there is right. Its parent process starts at once and loads while this one still looks for edits; it starts no
-// test before it hears that there were none. With edits it is stopped, and the launcher starts over with the new program. EARLY=0: one after the other.
-if (!env.TRUST) await refresh().catch(() => {}); // what fails here fails again in the full build, which says it
+// test before it hears that there were none. With edits it is stopped, and the launcher starts over with the new program.
+if (!env.TESTOISE_TRUST) await refresh().catch(() => {}); // what fails here fails again in the full build, which says it
 const ahead =
 	!mode &&
 	copies > 0 &&
-	env.EARLY !== "0" &&
-	!env.TRUST &&
+	!env.TESTOISE_TRUST &&
 	!rebuild &&
 	!buildOnly &&
 	!onNode &&
@@ -973,7 +968,7 @@ const update = async () => {
 			...[...todo].filter((p) => tests.has(p) || spec.test(p)),
 		]);
 		await collect(dir + "/new", ["--runTestsByPath", ...run], {
-			ONLY_FILES: dir + "/only.json",
+			TESTOISE_ONLY_FILES: dir + "/only.json",
 		});
 		{
 			const got = readMods(dir + "/new");
@@ -1052,7 +1047,7 @@ const built = async () => {
 		);
 	}
 };
-if (!ahead && !env.TRUST) await built(); // TRUST: the program was made a moment ago
+if (!ahead && !env.TESTOISE_TRUST) await built(); // trusted: the program was made a moment ago
 if (several(written())) {
 	if (mode)
 		console.error(
@@ -1234,8 +1229,8 @@ const kept = mode
 							"clearCache",
 						].includes(k),
 				),
-				env.SNAPSHOTS,
-				env.TIMEOUT,
+				env.TESTOISE_SNAPSHOTS,
+				env.TESTOISE_TIMEOUT,
 			]),
 		})
 	: undefined;
@@ -1244,8 +1239,8 @@ if (kept) list = kept.choose(list, env);
 const own = written(),
 	verbose = flags.verbose ?? own.verbose ?? list.length === 1;
 const { listeners } = reportersOf(own);
-if (verbose || listeners || flags.json) env.TITLES = "1";
-if (flags.silent ?? own.silent) env.SILENT = "1";
+if (verbose || listeners || flags.json) env.TESTOISE_TITLES = "1";
+if (flags.silent ?? own.silent) env.TESTOISE_SILENT = "1";
 // (A run for one of several projects, or the second run on Node, reports nothing: it hands its results on.)
 const reporting = raw
 	? undefined
@@ -1271,8 +1266,8 @@ const bail = flags.bail ?? own.bail,
 if (bail) {
 	rmSync(bailFile, { force: true });
 	Object.assign(env, {
-		BAIL: bailFile,
-		BAIL_AFTER: String(bail === true ? 1 : bail),
+		TESTOISE_BAIL: bailFile,
+		TESTOISE_BAIL_AFTER: String(bail === true ? 1 : bail),
 	});
 }
 // As Jest does: a file's time from the last run decides the order; a new one goes by its size.
@@ -1307,7 +1302,7 @@ const remember = (f: string, l: Iterable<string>) =>
 	);
 const stock = new Set<string>(second ? [] : remembered("stock.json")),
 	knownPlain = new Set(remembered("plain.json"));
-const later: string[] = list.filter((p) => stock.has(p) && !env.NOSTOCK); // NOSTOCK, for measuring: leave out the files that the project's own Jest has to run
+const later: string[] = list.filter((p) => stock.has(p));
 // --node-too <node>: a file that fails in the compiled program is run again on Node, with V8 as the tests were written for, and Node's
 // result counts. Which files those were is remembered: they go to Node at once, beside the rest, until they are edited.
 const onSecond = new Set(second ? remembered("node.json") : []);
@@ -1343,19 +1338,14 @@ const results: any[] = [],
 let outside = 0; // MB: the most a worker outside the program has needed
 const program = (isPlain: boolean) =>
 	onNode
-		? [
-				onNode,
-				...(env.WORKER_FLAGS?.split(" ") ?? []),
-				core + "/node-run.cjs",
-				dir + "/node_modules/.runner/full.cjs",
-			]
+		? [onNode, core + "/node-run.cjs", dir + "/node_modules/.runner/full.cjs"]
 		: noAot || isPlain
 			? [
 					process.execPath,
 					"--no-install",
 					dir +
 						(isPlain && !patch && existsSync(dir + "/plain.cjs")
-							? existsSync(dir + "/quick/plain.cjs") && !env.NOQUICK
+							? existsSync(dir + "/quick/plain.cjs")
 								? "/quick/plain.cjs"
 								: "/plain.cjs"
 							: "/full.cjs"),
@@ -1504,19 +1494,20 @@ const onNodeToo = async (files: string[]) => {
 		env: {
 			...process.env,
 			...(files.length && copies > 1
-				? { WORKER_ID_FROM: String(copies - 1) }
+				? { TESTOISE_WORKER_ID_FROM: String(copies - 1) }
 				: {}),
-			TRUST:
+			TESTOISE_TRUST:
 				undefined /* its program is one of its own, and has to look for edits itself */,
 			TESTOISE_COLLECTED:
 				!patch && existsSync(dir + "/stamp.json") && !read("stamp.json").options
 					? dir
 					: undefined,
-			RECYCLE: env.NODE_RECYCLE ?? "200",
-			OWN_TIMERS: "1",
-			WORKER_OPTIONS: "--max-old-space-size=1500 --max-semi-space-size=8",
+			TESTOISE_RECYCLE: "200",
+			TESTOISE_OWN_TIMERS: "1",
+			TESTOISE_WORKER_OPTIONS:
+				"--max-old-space-size=1500 --max-semi-space-size=8",
 		},
-		stdout: env.TRACE ? "inherit" : "ignore",
+		stdout: env.TESTOISE_TRACE ? "inherit" : "ignore",
 		stderr: "inherit",
 	});
 	await p.exited;
@@ -1561,20 +1552,17 @@ const slot = (i: number, isPlain: boolean, first: string[]) =>
 						...env,
 						...(isPlain && !onNode && !noAot ? brief() : {}),
 						...(env.TESTOISE_PAGE
-							? { RECYCLE: "1" }
+							? { TESTOISE_RECYCLE: "1" }
 							: {}) /* a new process for each file */,
-						...(isPlain && env.PLAIN
-							? Object.fromEntries(
-									env.PLAIN.split(",").map((s) => s.split("=")),
-								)
+						...(onNode && env.TESTOISE_WORKER_OPTIONS
+							? { NODE_OPTIONS: env.TESTOISE_WORKER_OPTIONS }
 							: {}),
-						...(onNode && env.WORKER_OPTIONS
-							? { NODE_OPTIONS: env.WORKER_OPTIONS }
-							: {}),
-						POOL: "1",
-						JEST_WORKER_ID: String(i + 1 + +(process.env.WORKER_ID_FROM ?? 0)),
-						...(onNode ? { SCRIPTS: dir } : {}),
-						...(patch ? { PATCH: dir + "/patch.cjs" } : {}),
+						TESTOISE_POOL: "1",
+						JEST_WORKER_ID: String(
+							i + 1 + +(process.env.TESTOISE_WORKER_ID_FROM ?? 0),
+						),
+						...(onNode ? { TESTOISE_SCRIPTS: dir } : {}),
+						...(patch ? { TESTOISE_PATCH: dir + "/patch.cjs" } : {}),
 					},
 					stdout: "inherit",
 					stderr: "inherit",
@@ -1585,7 +1573,7 @@ const slot = (i: number, isPlain: boolean, first: string[]) =>
 						if (m.read) partsRead = m.read;
 						if (m.ran) partsRan = m.ran;
 						running = m.tired ? "" : (from.shift() ?? "");
-						if (env.TRACE)
+						if (env.TESTOISE_TRACE)
 							process.stderr.write(
 								`TRACE worker ${i} ${secsN(t0)} next ${running.split("/").pop()}\n`,
 							);
@@ -1659,11 +1647,11 @@ const ONE_THREAD = {
 	BUN_JSC_percentCPUPerMBForEdenTimer: "0",
 	BUN_JSC_percentCPUPerMBForFullTimer: "0",
 	// Clean-ups are due as a test starts, 40 ms apart and not in a file's first 100 ms (runner.cjs): nothing of the test before is needed then. In heavy files that takes a quarter off the memory and 1.5% off the time.
-	GCAT: env.GCAT ?? "40",
-	GCFIRST: env.GCFIRST ?? "100",
+	TESTOISE_GCAT: env.TESTOISE_GCAT ?? "40",
+	TESTOISE_GCFIRST: env.TESTOISE_GCFIRST ?? "100",
 	// Those clean-ups are young ones: what a heavy file's earlier tests leave stays until a whole one, which the engine starts late. A whole one of ours once
 	// 48 MB more are in use than after the last: files with small heaps never pay it; a heavy one holds a third less.
-	GCFULL: env.GCFULL ?? "48",
+	TESTOISE_GCFULL: env.TESTOISE_GCFULL ?? "48",
 	// The engine reserves 32 GB of addresses for its objects, in 256 areas of 128 MB that nothing has touched. A rewind asks the kernel about every area after
 	// every file: half as many save 0.2 ms of each. A file's objects may then take 16 GB. Below that the engine runs more instructions (+3% at 8 GB).
 	BUN_JSC_markedBlockCageSizeInMB:
@@ -1693,28 +1681,23 @@ const stats = {
 // The packages many test files use are loaded by the parent, before any test has run. Which ones, the first run of the whole suite finds out.
 const warm = dir + "/warm.json";
 const REWINDER = process.platform === "darwin" ? "/rewind.dylib" : "/rewind.so";
-// With one file per copy, a copy is not ended after its file: its memory is put back as it was (rewind.c) and it takes the next one. REWIND= (empty) switches that off.
+// With one file per copy, a copy is not ended after its file: its memory is put back as it was (rewind.c) and it takes the next one. TESTOISE_REWIND= (empty) switches that off.
 if (
 	copies &&
 	per === "1" &&
-	env.REWIND === undefined &&
+	env.TESTOISE_REWIND === undefined &&
 	existsSync(core + REWINDER)
 )
-	env.REWIND = core + REWINDER;
-// Clean-ups may use helper threads, as in any other program of this engine; only the parent must have none when it forks (GATE, rewind.c).
-const gated = !!env.REWIND && +(env.MARKERS ?? 1) > 1;
-if (gated)
-	Object.assign(ONE_THREAD, {
-		BUN_JSC_numberOfGCMarkers: env.MARKERS,
-		GATE: env.REWIND,
-	});
+	env.TESTOISE_REWIND = core + REWINDER;
 if (
 	process.platform === "linux" &&
-	env.REWIND &&
-	!dlopen(env.REWIND, { able: { args: [], returns: "i32" } }).symbols.able()
+	env.TESTOISE_REWIND &&
+	!dlopen(env.TESTOISE_REWIND, {
+		able: { args: [], returns: "i32" },
+	}).symbols.able()
 ) {
-	env.REWIND = "";
-	if (env.TRACE)
+	env.TESTOISE_REWIND = "";
+	if (env.TESTOISE_TRACE)
 		process.stderr.write(
 			"this machine cannot put memory back: a fork per file\n",
 		);
@@ -1726,10 +1709,8 @@ Object.assign(ONE_THREAD, {
 // macOS's allocator shares a list of freed large blocks with the kernel, which writes to it and takes the blocks back whenever it likes, also in the middle of a rewind. Without its cache for large blocks there is no such list.
 if (process.platform === "darwin")
 	Object.assign(ONE_THREAD, { MallocLargeCache: env.MallocLargeCache ?? "0" });
-if (process.platform === "linux" && env.REWIND)
-	Object.assign(ONE_THREAD, { LD_PRELOAD: env.REWIND }); // it stands in for the system's madvise
-if (gated && process.platform === "darwin")
-	Object.assign(ONE_THREAD, { DYLD_INSERT_LIBRARIES: env.REWIND });
+if (process.platform === "linux" && env.TESTOISE_REWIND)
+	Object.assign(ONE_THREAD, { LD_PRELOAD: env.TESTOISE_REWIND }); // it stands in for the system's madvise
 // One copy more than files may run, so that the next file is loaded while the copy of the one before puts its memory back: worth their memory only in a suite that takes a while.
 // Files so short that putting a copy's memory back takes longer than the file does.
 const short = (files: string[]) =>
@@ -1781,43 +1762,43 @@ const begin = (files: string[], free: string) => {
 			env: {
 				...env,
 				...ONE_THREAD,
-				BEATS: out + "/beats",
+				TESTOISE_BEATS: out + "/beats",
 				...cage(files),
-				...(go && !looked ? { GO: go } : {}),
+				...(go && !looked ? { TESTOISE_GO: go } : {}),
 				...(free
 					? {
-							PLACE_FREE: free,
-							OUTSIDE: String(
+							TESTOISE_PLACE_FREE: free,
+							TESTOISE_OUTSIDE: String(
 								existsSync(dir + "/outside.json") ? read("outside.json") : 100,
 							),
 						}
 					: {}),
-				COPIES: String(copies),
-				SPARE: env.SPARE ?? spare(files),
-				PER: per,
-				LIMIT: limit,
-				HOLD: share ? "1" : "0",
-				FILES: out + "/files.txt",
-				OUT: out,
+				TESTOISE_COPIES: String(copies),
+				TESTOISE_SPARE: env.TESTOISE_SPARE ?? spare(files),
+				TESTOISE_PER: per,
+				TESTOISE_LIMIT: limit,
+				TESTOISE_HOLD: share ? "1" : "0",
+				TESTOISE_FILE_LIST: out + "/files.txt",
+				TESTOISE_RUN_DIR: out,
 				...(existsSync(dir + "/needs.json")
-					? { NEEDS: dir + "/needs.json" }
+					? { TESTOISE_NEEDS: dir + "/needs.json" }
 					: {}),
 				...(existsSync(dir + "/times.json")
-					? { TIMES: dir + "/times.json" }
+					? { TESTOISE_TIMES: dir + "/times.json" }
 					: {}),
 				...(existsSync(dir + "/libs.json")
-					? { LIBS: readFileSync(dir + "/libs.json", "utf8") }
+					? { TESTOISE_LIBS: readFileSync(dir + "/libs.json", "utf8") }
 					: {}),
 				...(noWarm
 					? {}
 					: existsSync(warm)
-						? { WARM: warm }
+						? { TESTOISE_WARM: warm }
 						: picked
 							? {}
 							: packages()
-								? { USED: "1" }
+								? { TESTOISE_USED: "1" }
 								: {}),
-				...(patch ? { PATCH: dir + "/patch.cjs" } : {}),
+				...(patch ? { TESTOISE_PATCH: dir + "/patch.cjs" } : {}),
 			},
 			stdout: "inherit",
 			stderr: "inherit",
@@ -2051,7 +2032,7 @@ if (copies) {
 				[process.execPath, ...process.execArgv, ...process.argv.slice(1)],
 				{
 					cwd,
-					env: { ...process.env, TRUST: "1" },
+					env: { ...process.env, TESTOISE_TRUST: "1" },
 					stdio: ["inherit", "inherit", "inherit"],
 				},
 			);
@@ -2166,7 +2147,7 @@ if (fallback) {
 	remember("stock.json", stock);
 	remember("plain.json", plainSet);
 }
-if (partsRead.length && !patch && !noAot && !onNode && !env.NOQUICK)
+if (partsRead.length && !patch && !noAot && !onNode)
 	await quick(dir, partsRead, partsRan);
 if (outside) writeFileSync(dir + "/outside.json", String(outside));
 if (second) remember("node.json", onSecond);
@@ -2249,7 +2230,7 @@ if (out)
 		}),
 	);
 for (const n of notes) process.stderr.write(n + "\n");
-if (env.REWIND) stats.copies = results.length;
+if (env.TESTOISE_REWIND) stats.copies = results.length;
 if (copies)
 	stat(
 		`COPIES ${stats.copies} at most ${stats.most || copies} files at a time${stats.top ? `, expected to need ${stats.top} MB together` : ""} | sys ${Math.round(stats.sys)} ms, faults ${stats.faults}, first file cpu ${Math.round(stats.load)} ms | MB: parent ${stats.parent}, copy avg ${Math.round(stats.mem / (stats.copies || 1))} of which written by it ${Math.round(stats.written / (stats.copies || 1))}, this launcher ${Math.round(process.memoryUsage.rss() / 1e6)} rss`,
@@ -2268,7 +2249,7 @@ if (!list.length && !kept?.left && !raw) {
 	if (!flags.json && !listeners) process.exit(pass ? 0 : 1);
 }
 // Snapshot files whose test is gone (Jest counts them in every run, and -u removes them).
-if (env.TRUST && existsSync(dir + "/stamp.json"))
+if (env.TESTOISE_TRUST && existsSync(dir + "/stamp.json"))
 	tree(read("stamp.json"), snaps);
 const obsolete = [...snaps].filter((s) => {
 	const t = dirname(dirname(s)) + "/" + basename(s, ".snap");

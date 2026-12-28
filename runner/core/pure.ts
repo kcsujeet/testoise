@@ -432,7 +432,7 @@ const twinOf = (path: any, t: any) => {
 	};
 	return fn(root);
 };
-export const twins = (p: string, code: string): string => {
+export const twins = (code: string): string => {
 	if (!tool || (!code.includes("=>") && !code.includes("function")))
 		return code;
 	let ast: any;
@@ -455,8 +455,7 @@ export const twins = (p: string, code: string): string => {
 		try {
 			return tool.gen(twinOf(path, t), { compact: true, comments: false })
 				.code as string;
-		} catch (e) {
-			if (e !== NO) reject2(p, e);
+		} catch {
 			return null;
 		}
 	};
@@ -570,8 +569,7 @@ export const twins = (p: string, code: string): string => {
 				enter(path, 0);
 			},
 		});
-	} catch (e) {
-		reject2(p, e);
+	} catch {
 		return code;
 	}
 	if (!cuts.length) return code;
@@ -592,8 +590,4 @@ export const twins = (p: string, code: string): string => {
 		made.map((m, i) => `__tw[${i}]=${m};`).join("") +
 		"\n"
 	);
-};
-const reject2 = (p: string, e: any) => {
-	if (process.env.E2WHY)
-		process.stderr.write(`e2 build ${p}: ${e?.message ?? String(e)}\n`);
 };

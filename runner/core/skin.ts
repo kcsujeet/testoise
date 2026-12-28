@@ -18,7 +18,7 @@ const FUNCTION =
 	/^(FunctionDeclaration|FunctionExpression|ArrowFunctionExpression|ClassMethod|ClassPrivateMethod|ObjectMethod)$/;
 // The callbacks Jest calls with an object as `this`: V8 names their frames `Object.<anonymous>`.
 const HOOK =
-	/^(it|test|fit|xit|xtest|beforeEach|afterEach|beforeAll|afterAll|_test_gate|_test_gate_focus)$/;
+	/^(it|test|fit|xit|xtest|beforeEach|afterEach|beforeAll|afterAll)$/;
 const called = (n: any): boolean =>
 	n.type === "Identifier"
 		? HOOK.test(n.name)

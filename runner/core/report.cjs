@@ -3,7 +3,8 @@
 // stdin, one line each, as they come: {end} when the last one has. node report.cjs <file that says what the run is>
 const fs = require("node:fs"),
 	path = require("node:path"),
-	{ createRequire } = require("node:module");
+	{ createRequire } = require("node:module"),
+	{ AGENTS } = require("./agents.cjs");
 const run = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
 const q = createRequire(run.config),
 	jest = createRequire(q.resolve("jest")),
@@ -174,20 +175,7 @@ process.on("exit", (code) => {
 	const verbose = globalConfig.verbose || configs.some((c) => c.verbose);
 	let summary;
 	// As Jest: a coding agent reading the output gets the short report.
-	const agent =
-		[
-			"AI_AGENT",
-			"AUGMENT_AGENT",
-			"CLAUDE_CODE",
-			"CLAUDECODE",
-			"CODEX_SANDBOX",
-			"CODEX_THREAD_ID",
-			"CURSOR_AGENT",
-			"GEMINI_CLI",
-			"GOOSE_PROVIDER",
-			"OPENCODE",
-			"REPL_ID",
-		].some((k) => process.env[k]) && reporters.AgentReporter;
+	const agent = AGENTS.some((k) => process.env[k]) && reporters.AgentReporter;
 	for (const [name, options] of globalConfig.reporters ?? [
 		[agent ? "agent" : "default", {}],
 	]) {

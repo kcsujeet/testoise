@@ -1,6 +1,6 @@
 // The worker: Vitest's own worker runtime (the public `vitest/worker`), with its parent and its file server answered in this process.
 
-import { existsSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { createRequire, isBuiltin, SourceMap } from "node:module";
 import { basename, dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -16,19 +16,6 @@ import { applyFlags, bailed, drop, failed, hears, take } from "./results";
 
 const g = globalThis as any;
 
-import { appendFileSync as tlw } from "node:fs";
-
-const O = performance.timeOrigin,
-	N = performance.now.bind(performance);
-const TL = process.env.TL,
-	tl = (g.__tl = (what: string) => {
-		if (TL)
-			tlw(
-				TL,
-				`${process.pid} ${(O + N()).toFixed(2)} ${((process.cpuUsage().user + process.cpuUsage().system) / 1000) | 0} ${what}\n`,
-			);
-	});
-tl("program starts");
 // The engine's own, from before the page replaces it: Vitest ends its run only after it has sent "finished".
 const later = setImmediate;
 const exit = process.exit.bind(process),
@@ -122,10 +109,6 @@ g.__vite_ext = async (file: string) => {
 			? all
 			: undefined,
 	);
-	if (process.env.DIDSHOW && did.get(file))
-		process.stderr.write(
-			`DID ${file}: ${all.props.map((p: any) => String(p[1]))} | ${all.put.map((p: any) => p[1])} | ${all.nodes[0].length}+${all.nodes[1].length} | ${all.tags.map((t: any) => t[0])}\n`,
-		);
 	return m;
 };
 // The place in the source file of a place in the one program. Vitest asks for it at every inline snapshot, matching ones too,
@@ -259,20 +242,17 @@ const rpc: Record<string, (...a: any[]) => any> = {
 	onCollected: (f: any[]) => {
 		if (fork?.me) {
 			const t = performance.now();
-			tl("s" + fork.me.slot + " collected");
 			beat?.rest();
-			const want = process.env.WANT_FILE;
+			const want = process.env.TESTOISE_WANT_FILE;
 			if (want) {
-				tlw(want, "x");
+				appendFileSync(want, "x");
 				while (!existsSync(want + ".go")) Bun.sleepSync(1);
 			}
 			fork.me.go();
 			own = Math.max(0, ...f.map(slowest));
 			beat?.file(process.pid, allowed());
 			began += performance.now() - t;
-			tl("s" + fork.me.slot + " go " + process.env.VITEST_POOL_ID);
 		}
-		if (shard) for (const x of f) share(x);
 		for (const x of f) if (!files.includes(x)) files.push(x);
 	},
 	onUnhandledError: (e: any, type: string) => {
@@ -289,19 +269,15 @@ const rpc: Record<string, (...a: any[]) => any> = {
 		project.snapshots?.[file] ??
 		join(dirname(file), "__snapshots__", basename(file) + ".snap"),
 };
-// Tests written with `each` over the same values (a locale, say) end in the same "(value)" and go to the same part:
-// they mostly share what was made for that value.
-let shard: [number, number] | undefined;
 // fork(): the warm-up file, and what a warmed copy or a copy of it is doing.
 const WARM = "__warm__.test",
 	warmFile = () => `${project.config.root}/${WARM}.ts`;
 let fork:
 	| {
 			dir: string;
-			files: (string | [string, number, number])[];
+			files: string[];
 			me?: ReturnType<typeof copies>;
 			file?: string;
-			part?: number;
 	  }
 	| undefined;
 const usage = () => {
@@ -314,7 +290,9 @@ const usage = () => {
 let before = { cpu: 0, faults: 0 };
 // The copy's signs of life (core/beat.cjs). What it may be silent for comes from the settings as they are now (vi.setConfig)
 // and the longest limit one of the file's tests gives itself.
-const beat = process.env.BEATS ? makeBeat(process.env.BEATS) : undefined;
+const beat = process.env.TESTOISE_BEATS
+	? makeBeat(process.env.TESTOISE_BEATS)
+	: undefined;
 let own = 0;
 const allowed = () => {
 	const c = (globalThis as any).__vitest_worker__?.config ?? project.config;
@@ -323,39 +301,26 @@ const allowed = () => {
 const slowest = (t: any): number =>
 	Math.max(t.timeout ?? 0, ...(t.tasks ?? []).map(slowest));
 const nextFile = () => {
-	const next = fork!.me!.next();
-	if (!next) {
-		tl("no more");
-		return fork!.me!.end();
-	}
-	const [file, i, n] = typeof next === "string" ? [next] : next;
-	if (bailed()) return void fileSkipped(file, i);
+	const file = fork!.me!.next();
+	if (!file) return fork!.me!.end();
+	if (bailed()) return void fileSkipped(file);
 	fork!.file = file;
-	fork!.part = i;
 	before = usage();
 	own = 0;
 	beat?.file(
 		process.pid,
 		Math.max(30000 /* loading, which has no limit */, allowed()),
 	);
-	tl(
-		"s" +
-			fork!.me!.slot +
-			" begin " +
-			file.split("/").pop() +
-			(i === undefined ? "" : " " + i),
-	);
-	run({ file, project: g.__project, shard: n ? [i, n] : undefined });
+	run({ file, project: g.__project });
 };
 // --bail: enough has failed, the files left are not run.
-const fileSkipped = (file: string, part?: number) => {
+const fileSkipped = (file: string) => {
 	beat?.rest();
 	fork!.me!.go();
 	fork!.me!.done();
 	fork!.me!.report({
 		project: g.__project,
 		file,
-		part,
 		done: [],
 		errors: [],
 		extra: [],
@@ -372,17 +337,12 @@ const fileDone = () => {
 			? take(
 					ran,
 					g.__project.config?.slowTestThreshold,
-					`${g.__project} ${fork!.file} ${fork!.part}`,
+					`${g.__project} ${fork!.file}`,
 				)
 			: drop(),
 		e = errors.splice(0),
 		x = extra.splice(0);
 	if (!fork!.me) {
-		tl("warm");
-		if (process.env.WARMSHOW)
-			process.stderr.write(
-				"WARM " + JSON.stringify([done, e]).slice(0, 2000) + "\n",
-			);
 		const copied = () => {
 			prime(); // see core/prime.cjs
 			if (existsSync(g.__out + "/maps.json"))
@@ -390,7 +350,7 @@ const fileDone = () => {
 			// What was loaded ahead may have left work that no copy would see done (core/helpers.cjs): the launcher then begins again
 			// and loads nothing ahead.
 			const busy = helpers.busy();
-			if (busy.length && !process.env.NOWARM) {
+			if (busy.length && !process.env.TESTOISE_NOWARM) {
 				process
 					.getBuiltinModule("node:fs")
 					.writeFileSync(`${fork!.dir}/helpers`, busy.join(", "));
@@ -403,7 +363,7 @@ const fileDone = () => {
 			// returns in each copy only
 			fork!.me = copies(fork!.files, fork!.dir, String(g.__project));
 			g.__forked = true;
-			g.__once = !!process.env.REWIND;
+			g.__once = !!process.env.TESTOISE_REWIND;
 			// What went wrong while the parent got ready (the page, say) is wrong for every file.
 			errors.push(...e);
 			nextFile();
@@ -419,17 +379,14 @@ const fileDone = () => {
 		return copied();
 	}
 	const u = usage();
-	tl("s" + fork!.me.slot + " end " + fork!.file!.split("/").pop());
 	beat?.rest();
 	fork!.me.done();
-	tl("s" + fork!.me.slot + " done");
 	keep();
 	failed(done.filter((r: any) => r.status === "failed").length);
 	fork!.me.report({
 		seen,
 		project: g.__project,
 		file: fork!.file,
-		part: fork!.part,
 		done,
 		errors: e,
 		extra: x,
@@ -438,26 +395,6 @@ const fileDone = () => {
 		faults: u.faults - before.faults,
 	});
 	nextFile();
-};
-const others = new WeakSet<any>();
-const share = (t: any): boolean => {
-	if (t.type === "suite") {
-		const any = t.tasks.map(share).includes(true);
-		if (!any && t.file !== t && t.mode === "run") t.mode = "skip";
-		return any;
-	}
-	if (t.mode !== "run") {
-		if (shard![0]) others.add(t);
-		return false;
-	}
-	if (
-		Bun.hash.crc32(t.name.match(/\(([^()]*)\)$/)?.[1] ?? t.name) % shard![1] ===
-		shard![0]
-	)
-		return true;
-	t.mode = "skip";
-	others.add(t);
-	return false;
 };
 const worker = {
 	on: (f: any) => {
@@ -501,7 +438,6 @@ const results = () => {
 				walk(file, k, t.file === t ? [] : [...names, t.name]);
 			return;
 		}
-		if (others.has(t)) return;
 		const s = t.result?.state;
 		out.push({
 			file,
@@ -524,21 +460,6 @@ const results = () => {
 		});
 	};
 	for (const f of files) walk(f.filepath, f, []);
-	if (process.env.SPANS)
-		for (const f of files)
-			process.stderr.write(
-				"SPAN " +
-					JSON.stringify([
-						f.filepath.split("/").pop(),
-						f.environmentLoad,
-						f.prepareDuration,
-						f.setupDuration,
-						f.collectDuration,
-						f.result?.duration,
-						performance.now() - began,
-					]) +
-					"\n",
-			);
 	files = [];
 	return out;
 };
@@ -551,7 +472,6 @@ const answered = (m: any) => {
 			message: String(m.error.stack ?? m.error.message ?? m.error),
 		});
 	if (m.type === "started") {
-		tl("vitest started");
 		const j = pending;
 		pending = undefined;
 		run(j);
@@ -585,7 +505,6 @@ const alone = () => {
 		fork!.me.report({
 			project: g.__project,
 			file: fork!.file,
-			part: fork!.part,
 			done: [],
 			errors: [{ type: "apart", message: "this file starts a thread" }],
 			extra: [],
@@ -599,11 +518,10 @@ const alone = () => {
 	if (web) mine.set(web, (g.Worker = web === was ? wt.Worker : stand(web)));
 };
 g.__start = () => {
-	const dir = process.env.FORK;
+	const dir = process.env.TESTOISE_FORK;
 	if (dir) {
-		if (process.env.REWIND) alone();
+		if (process.env.TESTOISE_REWIND) alone();
 		helpers.arm();
-		tl("loaded");
 		// Modules edited since the program was made (patching.ts).
 		if (existsSync(g.__out + "/patch.json"))
 			for (const [key, m] of Object.entries<any>(
@@ -612,24 +530,25 @@ g.__start = () => {
 				code.set(key, (0, eval)(`${m.fn}\n//# sourceURL=${m.file}`));
 		const jobs = JSON.parse(readFileSync(dir + "/jobs.json", "utf8"));
 		// before the copies are made: they share the table's memory
-		keep = serve(process.env.FORMATS_FILE || g.__out + "/formats.bin", dir);
-		tl("table ready");
+		keep = serve(
+			process.env.TESTOISE_FORMATS_FILE || g.__out + "/formats.bin",
+			dir,
+		);
 		const p = root(jobs, dir);
-		tl("project copy " + p);
 		project = g.__T.projects[(g.__project = p)];
 		applyFlags(project.config, g.__T.made);
 		if (project.gc) g.gc = () => Bun.gc(true);
 		// A copy per file is Vitest's `isolate`, whatever the settings say for a worker that lives on: without it the setup files of
 		// the warm-up are not run again for the test file, and their `beforeEach` hooks are missing.
-		if (process.env.PER === "1") project.config.isolate = true;
+		if (process.env.TESTOISE_PER === "1") project.config.isolate = true;
 		fork = {
 			dir,
-			files: jobs
-				.filter((j: any) => j.project === p)
-				.map((j: any) => (j.shard ? [j.file, ...j.shard] : j.file)),
+			files: jobs.filter((j: any) => j.project === p).map((j: any) => j.file),
 		};
 		// the warm-up file: what most test files share, loaded once, in the order the graph gives
-		const urls: string[] = process.env.NOWARM ? [] : (g.__warm?.[p] ?? []);
+		const urls: string[] = process.env.TESTOISE_NOWARM
+			? []
+			: (g.__warm?.[p] ?? []);
 		code.set(warmFile(), async (_e: any, _m: any, imp: any) => {
 			for (const url of urls) {
 				try {
@@ -656,13 +575,9 @@ g.__start = () => {
 		});
 		return;
 	}
-	if (process.env.PROFSERVE)
-		keep = serve(g.__out + "/formats.bin", process.env.PROFSERVE);
 	on("message", (m: any) => {
 		if (!m || !("job" in m)) return;
 		if (!m.job) {
-			if (process.env.MEM)
-				process.stderr.write(`MEM ${JSON.stringify(process.memoryUsage())}\n`);
 			g.__atExit?.();
 			exit(0);
 		}
@@ -694,7 +609,6 @@ g.__start = () => {
 const run = (job: any) => {
 	began = performance.now();
 	given.clear();
-	shard = job.shard;
 	emit({
 		__vitest_worker_request__: true,
 		type: "run",
@@ -714,7 +628,7 @@ const run = (job: any) => {
 								.flat()
 								.filter(
 									(f: string) =>
-										!process.env.NOWARM &&
+										!process.env.TESTOISE_NOWARM &&
 										(!f.startsWith(project.config.root + "/") ||
 											f.includes("/node_modules/")),
 								),

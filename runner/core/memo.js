@@ -11,25 +11,10 @@ globalThis.__M = (() => {
 		LIST_ = Symbol("list"),
 		UNDEF = Symbol("undefined"),
 		nativeKeys = Object.keys;
-	const stats = { hit: 0, miss: 0, kept: 0, off: 0, why: {}, diff: 0 };
 	const keysOf = globalThis.__list ?? Object.keys;
 	let S = null;
-	const CHECK = !!process.env.E2CHECK,
-		CHECK_FILE = process.env.E2CHECK,
-		STATS = process.env.E2STATS,
-		report = (file, x) =>
-			require("node:fs").appendFileSync(file, JSON.stringify(x) + "\n");
-	let id = 0;
-	const tell = () => {
-		if (STATS) report(STATS, { id: (id ||= Math.random()), ...stats });
-	};
-	let at = null;
-	const stop = (why) => {
-		if (STATS) {
-			if (/^(walk|too much|function in)/.test(why))
-				why += " @ " + String(at).slice(0, 90).replace(/\s+/g, " ");
-			stats.why[why] = (stats.why[why] || 0) + 1;
-		}
+	// (What is passed says at the call why it stops.)
+	const stop = () => {
 		throw STOP;
 	};
 	const isObj = (v) =>
@@ -358,7 +343,6 @@ globalThis.__M = (() => {
 		if (typeof v === "function") {
 			if (v.__emotion_styles !== undefined) return v;
 			if (n > 8) stop("loop");
-			at = v;
 			return resolve(callee(v)(props), props, n + 1);
 		}
 		if (Array.isArray(v)) {
@@ -372,11 +356,9 @@ globalThis.__M = (() => {
 		else text(v);
 		return v;
 	};
-	const MAX = 48,
-		OFF = !!process.env.E2OFF;
-	const make = () =>
-		OFF ? undefined : { list: [], misses: 0, hits: 0, off: false };
-	const find = (memo, props, theme, cache, ci, styles, key, serialize, own) => {
+	const MAX = 48;
+	const make = () => ({ list: [], misses: 0, hits: 0, off: false });
+	const find = (memo, props, theme, cache, ci, serialize) => {
 		const list = memo.list,
 			registered = cache.registered,
 			prefix = cache.key;
@@ -436,25 +418,6 @@ globalThis.__M = (() => {
 				list[0] = x;
 			}
 			memo.hits++;
-			if (STATS) {
-				if (++stats.hit % 50 === 0) tell();
-			}
-			if (CHECK) {
-				let merged = props;
-				if (!own) {
-					merged = {};
-					for (const k in props) merged[k] = props[k];
-					merged.theme = theme;
-				}
-				const now = serialize(styles.concat(key), cache.registered, merged);
-				if (
-					now.styles !== x.serialized.styles ||
-					now.name !== x.serialized.name
-				) {
-					stats.diff++;
-					report(CHECK_FILE, { kept: x.serialized.styles, now: now.styles });
-				}
-			}
 			return x.serialized;
 		}
 		return undefined;
@@ -470,20 +433,10 @@ globalThis.__M = (() => {
 		serialized,
 		serialize,
 	) => {
-		stats.miss++;
-		tell();
-		if (memo.off) {
-			if (STATS) stats.why["miss: off"] = (stats.why["miss: off"] || 0) + 1;
-			return;
-		}
-		if (STATS) {
-			const w = "miss: " + (memo.list.length === 0 ? "first" : "variant");
-			stats.why[w] = (stats.why[w] || 0) + 1;
-		}
+		if (memo.off) return;
 		if (++memo.misses > 64 && memo.hits * 2 < memo.misses) {
 			memo.off = true;
 			memo.list.length = 0;
-			stats.off++;
 			return;
 		}
 		const was = S;
@@ -533,12 +486,7 @@ globalThis.__M = (() => {
 				serialized,
 				serialize,
 			});
-			stats.kept++;
-		} catch (e) {
-			if (e !== STOP && STATS) {
-				const w = "threw " + String(e && e.message).slice(0, 80);
-				stats.why[w] = (stats.why[w] || 0) + 1;
-			}
+		} catch {
 			// Once it stops it would stop again.
 			if (memo.hits === 0 && memo.misses > 2) memo.off = true;
 		} finally {
@@ -549,7 +497,6 @@ globalThis.__M = (() => {
 		make,
 		find,
 		record,
-		stats,
 		trust: (f) => {
 			if (typeof f === "function") trusted.add(f);
 		},

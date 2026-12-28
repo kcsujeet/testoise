@@ -1,19 +1,10 @@
 // report.mjs <out dir> <cli options>, then on stdin the name of the file with the run's results: hands a finished run to the project's own Vitest, which prints it with its reporters (the default
 // one, or those the settings or --reporter name) as if it had run the tests itself. Under Node, from the project's folder.
 import fs from "node:fs";
+import "./gone.mjs";
 import { places } from "./places.mjs";
 import { vitestOf } from "./translate.mjs";
 
-// A launcher that was killed (SIGKILL) can ask nothing of us any more: what is left to write is not written (core/called-off.ts).
-const caller = +(process.env.TESTOISE_CALLER || 0);
-if (caller)
-	setInterval(() => {
-		try {
-			process.kill(caller, 0);
-		} catch {
-			process.exit(1);
-		}
-	}, 200).unref();
 const [out, given] = process.argv.slice(2),
 	cli = JSON.parse(given);
 const { createVitest } = await vitestOf(

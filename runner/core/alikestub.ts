@@ -1,6 +1,6 @@
 // R.alike(a, b) of runner.cjs, written by hand into the built program: do two records or two dense arrays hold the same values? The stub reads
 // only, allocates nothing and calls nothing. Its JavaScript body answers 0 ("don't know") and stays the answer for everything else and on an
-// unknown build. ALIKE_STUB=0 turns it off, ALIKE_STUB=say tells what was done.
+// unknown build. TESTOISE_ALIKE_STUB=0 turns it off, TESTOISE_ALIKE_STUB=say tells what was done.
 import { chmodSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 
 const STUB = [
@@ -29,7 +29,7 @@ const ENTER = 0xa9bf7bfd,
 	FRAME = 0x910003fd; // stp x29, x30, [sp, #-0x10]! and mov x29, sp
 
 export function alikeStub(file: string) {
-	const how = process.env.ALIKE_STUB;
+	const how = process.env.TESTOISE_ALIKE_STUB;
 	if (how === "0" || process.platform !== "darwin" || process.arch !== "arm64")
 		return;
 	const data = readFileSync(file),

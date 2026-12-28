@@ -41,10 +41,12 @@ const vitest = await createVitest("test", {
 	watch: false,
 	run: true,
 	project: names.length ? names : undefined,
-	config: process.env.VITEST_CONFIG,
-	root: process.env.VITEST_ROOT,
-	...(process.env.VITEST_NO_TYPECHECK ? { typecheck: { enabled: false } } : {}),
-	...(process.env.VITEST_NO_COVERAGE ? { coverage: { enabled: false } } : {}),
+	config: process.env.TESTOISE_CONFIG,
+	root: process.env.TESTOISE_ROOT,
+	...(process.env.TESTOISE_NO_TYPECHECK
+		? { typecheck: { enabled: false } }
+		: {}),
+	...(process.env.TESTOISE_NO_COVERAGE ? { coverage: { enabled: false } } : {}),
 });
 const read = loading.stop();
 // Settings, and what they load: Vite keeps the list. With the time this build began, an edit made during it is not missed either.
@@ -158,7 +160,7 @@ result.shown.unshared = vitest.projects.some(
 		!/[/\\]dist[/\\]vitest[/\\]environment\.js/.test(p.config.environment),
 );
 // Better to stop than to leave out quietly what a project asks for. `unsupported`: settings of `vitest run` this runner would
-// change the meaning of (README of feature/ has every key).
+// change the meaning of (runner/tests/vitest/README.md has every key).
 function unsupported(c) {
 	const t = vitest.config,
 		user = vitest.vite.config.test ?? {},

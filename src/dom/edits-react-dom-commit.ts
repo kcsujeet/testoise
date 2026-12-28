@@ -1,28 +1,10 @@
-// s12: React DOM, the second half. Each edit is bound to the sha1 of the text of the function it changes.
-import { createHash } from "node:crypto";
+// React DOM: an update of an element, a commit, and the walks to the root. Each edit is bound to the sha1 of the text of the function it changes.
+import { type At, all, change, sha, whole } from "./edit-tools";
 
-const whole = (s: string, head: string) => {
-	const i = s.indexOf(head);
-	if (i < 0) return null;
-	const j = s.indexOf("\n    }\n", i);
-	return j < 0 ? null : s.slice(i, j + 7);
-};
-const sha = (s: string) =>
-	createHash("sha1").update(s).digest("hex").slice(0, 16);
-type At = [string, string];
-const all = (s: string, list: At[]) =>
-	list.every(([head, hashes]) => {
-		const b = whole(s, head);
-		return b !== null && hashes.split(" ").includes(sha(b));
-	});
-const change = (s: string, head: string, make: (old: string) => string) => {
-	const old = whole(s, head)!;
-	return s.replace(old, () => make(old));
-};
 const once = (s: string, from: string, to: string) => {
 	const i = s.indexOf(from);
 	if (i < 0 || s.indexOf(from, i + 1) >= 0)
-		throw new Error("testoise s12: not once: " + from);
+		throw new Error("testoise react-dom-commit: not once: " + from);
 	return s.slice(0, i) + to + s.slice(i + from.length);
 };
 
@@ -208,8 +190,8 @@ const own = (s: string) => {
 		});
 	return s;
 };
-// (j2's: a commit goes round the effects that have to run. And the kinds among those are noted, so that a walk for a kind none of
-// them is (most walks for insertion and layout effects) does not start.)
+// A commit goes round the effects that have to run. And the kinds among those are noted, so that a walk for a kind none of
+// them is (most walks for insertion and layout effects) does not start.
 type Change = [head: string, hash: string, make: (old: string) => string];
 // All of a group's functions or none: they lean on each other.
 const together = (changes: Change[]) => (s: string) => {
@@ -224,7 +206,9 @@ const together = (changes: Change[]) => (s: string) => {
 const swap = (body: string, ...pairs: [string, string][]) =>
 	pairs.reduce((text, [from, to]) => {
 		if (text.split(from).length !== 2)
-			throw new Error("edits-s12: not once in the function: " + from);
+			throw new Error(
+				"edits-react-dom-commit: not once in the function: " + from,
+			);
 		return text.replace(from, () => to);
 	}, body);
 
@@ -337,7 +321,7 @@ const twice = (s: string) => {
 };
 // Walks to the root that repeat the one before. A walk notes its answer at every fourth fiber it passes, and the next one stops at
 // the first such note that still holds. getRootForUpdatedFiber only reads `return` pointers and tags, and a fiber
-// never moves: its answers hold until a pointer is cut (a removal, or a hot swap), counted by s12Epoch. A walk that would warn
+// never moves: its answers hold until a pointer is cut (a removal, or a hot swap), counted by testoiseEpoch. A walk that would warn
 // (a fiber not yet mounted on the way) is never noted. markUpdateLaneFromFiberToRoot writes lanes: its notes hold only within the
 // one loop of finishQueueingConcurrentUpdates, where nothing clears lanes, and not above a hidden tree (which must be noted again).
 const upward = (s: string) => {
@@ -361,31 +345,35 @@ const upward = (s: string) => {
 		once(
 			f,
 			"this.actualDuration = -0;",
-			"this._s12g = this._s12l = null;\n      this._s12n = 0;\n      this.actualDuration = -0;",
+			"this._testoiseNote = this._testoiseLoop = null;\n      this._testoiseLane = 0;\n      this.actualDuration = -0;",
 		),
 	);
 	s = change(s, "    function detachFiberAfterEffects(", (f) =>
 		once(
 			f,
 			"var alternate = fiber.alternate;",
-			"s12Epoch++;\n      fiber._s12g = null; // (what still holds a removed fiber must not hold its old root)\n      var alternate = fiber.alternate;",
+			"testoiseEpoch++;\n      fiber._testoiseNote = null; // (what still holds a removed fiber must not hold its old root)\n      var alternate = fiber.alternate;",
 		),
 	);
 	s = once(
 		s,
 		"null !== returnFiber && (returnFiber.return = null);",
-		"s12Epoch++;\n          null !== returnFiber && (returnFiber.return = null);",
+		"testoiseEpoch++;\n          null !== returnFiber && (returnFiber.return = null);",
 	);
 	s = once(
 		s,
 		"current.alternate = null;\n        workInProgress.alternate = null;",
-		"s12Epoch++;\n        current.alternate = null;\n        workInProgress.alternate = null;",
+		"testoiseEpoch++;\n        current.alternate = null;\n        workInProgress.alternate = null;",
 	);
 	s = change(s, "    function finishQueueingConcurrentUpdates() {", (f) =>
 		once(
-			once(f, "      for (\n", "      s12Loop = ++s12Loops;\n      for (\n"),
+			once(
+				f,
+				"      for (\n",
+				"      testoiseLoop = ++testoiseLoops;\n      for (\n",
+			),
 			"markUpdateLaneFromFiberToRoot(fiber, update, lane);\n      }\n",
-			"markUpdateLaneFromFiberToRoot(fiber, update, lane);\n      }\n      s12Loop = 0;\n",
+			"markUpdateLaneFromFiberToRoot(fiber, update, lane);\n      }\n      testoiseLoop = 0;\n",
 		),
 	);
 	s = change(s, "    function markUpdateLaneFromFiberToRoot(", (f) => {
@@ -393,7 +381,7 @@ const upward = (s: string) => {
 			f,
 			"for (var isHidden = !1, parent = sourceFiber.return; null !== parent; )\n        (parent.childLanes |= lane),",
 			`for (var isHidden = !1, steps = 0, parent = sourceFiber.return; null !== parent; ) {
-        if (0 !== s12Loop && !isHidden && parent._s12l === s12Loop && parent._s12n === lane) return null;
+        if (0 !== testoiseLoop && !isHidden && parent._testoiseLoop === testoiseLoop && parent._testoiseLane === lane) return null;
         (parent.childLanes |= lane),`,
 		);
 		f = once(
@@ -401,13 +389,14 @@ const upward = (s: string) => {
 			"(sourceFiber = parent),\n          (parent = parent.return);\n",
 			`(sourceFiber = parent),
           (parent = parent.return);
-        0 === (++steps & 3) && 0 !== s12Loop && ((sourceFiber._s12l = s12Loop), (sourceFiber._s12n = lane));
+        0 === (++steps & 3) && 0 !== testoiseLoop && ((sourceFiber._testoiseLoop = testoiseLoop), (sourceFiber._testoiseLane = lane));
       }
-      isHidden && 0 !== s12Loop && (s12Loop = ++s12Loops);
+      isHidden && 0 !== testoiseLoop && (testoiseLoop = ++testoiseLoops);
 `,
 		);
 		return (
-			"    var s12Epoch = 1,\n      s12Loop = 0,\n      s12Loops = 0;\n" + f
+			"    var testoiseEpoch = 1,\n      testoiseLoop = 0,\n      testoiseLoops = 0;\n" +
+			f
 		);
 	});
 	s = change(s, "    function getRootForUpdatedFiber(", (f) => {
@@ -415,7 +404,8 @@ const upward = (s: string) => {
 				"      for (var node = sourceFiber, parent = node.return;",
 			),
 			j = f.indexOf("\n    }\n", i);
-		if (i < 0) throw new Error("testoise s12: getRootForUpdatedFiber");
+		if (i < 0)
+			throw new Error("testoise react-dom-commit: getRootForUpdatedFiber");
 		return (
 			f.slice(0, i) +
 			`      var node = sourceFiber,
@@ -425,20 +415,20 @@ const upward = (s: string) => {
         steps = 0,
         seen;
       for (; null !== parent; ) {
-        seen = node._s12g;
-        if (null !== seen && seen.e === s12Epoch) {
-          null !== note && !warned && ((note.r = seen.r), (note.e = s12Epoch));
+        seen = node._testoiseNote;
+        if (null !== seen && seen.e === testoiseEpoch) {
+          null !== note && !warned && ((note.r = seen.r), (note.e = testoiseEpoch));
           return seen.r;
         }
         null === node.alternate &&
           0 !== (node.flags & 4098) &&
           ((warned = !0), warnAboutUpdateOnNotYetMountedFiberInDEV(sourceFiber));
-        0 === (++steps & 3) && (null === note && (note = { e: 0, r: null }), (node._s12g = note));
+        0 === (++steps & 3) && (null === note && (note = { e: 0, r: null }), (node._testoiseNote = note));
         node = parent;
         parent = node.return;
       }
       parent = 3 === node.tag ? node.stateNode : null;
-      null !== note && !warned && null !== parent && ((note.r = parent), (note.e = s12Epoch));
+      null !== note && !warned && null !== parent && ((note.r = parent), (note.e = testoiseEpoch));
       return parent;` +
 			f.slice(j)
 		);
@@ -446,9 +436,13 @@ const upward = (s: string) => {
 	return s;
 };
 
-export const EDITS_S12: [string, RegExp, ((source: string) => string)[]][] = [
+export const EDITS_REACT_DOM_COMMIT: [
+	string,
+	RegExp,
+	((source: string) => string)[],
+][] = [
 	[
-		"s12",
+		"react-dom-commit",
 		/\/react-dom\/cjs\/react-dom-client\.development\.js$/,
 		[update, effects, own, together(walks), detach, twice, upward],
 	],

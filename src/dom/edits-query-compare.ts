@@ -1,4 +1,4 @@
-// s3: callers of the built-in comparison R.alike (core/alikestub.ts). Bound to the sha1 of the function's text.
+// Callers of the built-in comparison R.alike (core/alikestub.ts). Bound to the sha1 of the function's text.
 import { createHash } from "node:crypto";
 
 // query-core compares a result with the one before (and options with options): nine times in ten they are equal, and walking the two
@@ -25,6 +25,14 @@ const shallow = (s: string) => {
 		s.slice(i + SHALLOW.length)
 	);
 };
-export const EDITS_S3: [string, RegExp, ((source: string) => string)[]][] = [
-	["s3", /\/query-core\/build\/(modern|legacy)\/utils\.c?js$/, [shallow]],
+export const EDITS_QUERY_COMPARE: [
+	string,
+	RegExp,
+	((source: string) => string)[],
+][] = [
+	[
+		"query-compare",
+		/\/query-core\/build\/(modern|legacy)\/utils\.c?js$/,
+		[shallow],
+	],
 ];

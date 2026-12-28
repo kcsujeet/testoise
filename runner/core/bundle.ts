@@ -106,10 +106,7 @@ const inOrder = (info: any, mods: [string, any][]) => {
 	info.tests?.sort();
 	const all = new Map(mods),
 		done = new Set<string>(),
-		out: [string, any][] = [],
-		by = process.env.MOD_ORDER ?? "load";
-	if (by === "given") return mods;
-	if (by === "path") return mods.sort(([a], [b]) => (a < b ? -1 : 1));
+		out: [string, any][] = [];
 	const to = (m: any) =>
 		[
 			m.links,
@@ -123,17 +120,15 @@ const inOrder = (info: any, mods: [string, any][]) => {
 	const from = (p: string) => {
 		if (!all.has(p) || done.has(p)) return;
 		done.add(p);
-		if (by === "first") out.push([p, all.get(p)]);
 		const path: [string, string[]][] = [[p, to(all.get(p)).reverse()]];
 		while (path.length) {
 			const [q, rest] = path.at(-1)!,
 				n = rest.pop();
 			if (n === undefined) {
 				path.pop();
-				if (by !== "first") out.push([q, all.get(q)]);
+				out.push([q, all.get(q)]);
 			} else if (!done.has(n)) {
 				done.add(n);
-				if (by === "first") out.push([n, all.get(n)]);
 				path.push([n, to(all.get(n)).reverse()]);
 			}
 		}
@@ -280,7 +275,9 @@ export const bundle = async (
 	const TIMER =
 		/timeoutID = (\w+)\(\(\) => reject\((_makeTimeoutMessage\(timeout, isHook, doneCallback\))\), timeout\);/g;
 	// A code frame of the whole program costs seconds and gigabytes, and shows nothing a reader can use.
-	const main = (node || !process.env.V8_SKIN ? runner : skin(runner).code)
+	const main = (
+		node || !process.env.TESTOISE_V8_SKIN ? runner : skin(runner).code
+	)
 		.replaceAll(
 			"!options.noStackTrace && !options.noCodeFrame",
 			"!options.noStackTrace && !options.noCodeFrame && !/(full|part\\d+|patch)\\.cjs/.test(getTopFrame(lines)?.file ?? '')",

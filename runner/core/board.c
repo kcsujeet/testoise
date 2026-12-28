@@ -91,5 +91,4 @@ int board_mem(int slot, int mb) { B->mem[slot] = mb; int n = 0; for (int i = 1; 
 int board_lost(int slot, int pid) { B->mem[slot] = 0; uint32_t p = pid; atomic_compare_exchange_strong(&B->lock, &p, 0); return board_done(slot); }
 // How many pages the file before needed: known once they are put back.
 void board_pages(int slot, int pages) { if (B->last[slot]) B->f[B->last[slot] - 1].pages = pages; }
-int board_need(int file) { return B->f[file].pages; }
 void *board_times(void) { return T; }

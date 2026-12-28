@@ -23,3 +23,6 @@ fi
 	for f in "$H"/projects/*.sh; do [ "$(basename "$f")" = basic.sh ] || echo "$f"; done
 	echo "$H/projects/bail.sh --bail"
 } | xargs -P 3 -I{} bash -c "bash '$H/run.sh' one {}"
+status=$?
+bash "$H/calledoff.sh" "$H/../../bun"
+exit $status

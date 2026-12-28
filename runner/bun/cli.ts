@@ -299,7 +299,7 @@ const beside = theirs.length
 				"--no-install",
 				"test",
 				theirs.length > 8
-					? `--parallel=${Number(process.env.COPIES ?? 4)}`
+					? `--parallel=${Number(process.env.TESTOISE_COPIES ?? 4)}`
 					: "--isolate",
 				...passed,
 				...theirs.map((f) => "./" + f.slice(cwd.length + 1)),
@@ -315,7 +315,7 @@ const heard = beside
 		])
 	: null;
 const results = out + "/copies";
-const copies = String(Number(process.env.COPIES ?? 4));
+const copies = String(Number(process.env.TESTOISE_COPIES ?? 4));
 const changers = new Set<string>(
 	(() => {
 		try {
@@ -332,7 +332,7 @@ if (flags.bail && (theirs.length || mine.some((f) => changers.has(f))))
 	);
 // The library that puts a copy's memory back. Where the system refuses it (Linux before 6.7), every file gets a copy of its own.
 const library =
-	process.env.REWIND ??
+	process.env.TESTOISE_REWIND ??
 	core + (process.platform === "linux" ? "/rewind.so" : "/rewind.dylib");
 const rewind =
 	process.platform === "linux" &&
@@ -361,19 +361,19 @@ const env: any = {
 	TESTOISE_OUT: out,
 	TESTOISE_HERE: here,
 	TESTOISE_FLAGS: JSON.stringify({ ...flags, update }),
-	REWIND: rewind,
+	TESTOISE_REWIND: rewind,
 	...(process.platform === "linux" && rewind
 		? { LD_PRELOAD: rewind /* it stands in for the system's madvise */ }
 		: {}),
-	COPIES: flags.bail ? "1" : copies,
-	SPARE: flags.bail
+	TESTOISE_COPIES: flags.bail ? "1" : copies,
+	TESTOISE_SPARE: flags.bail
 		? "0" /* it would have the next file's tests under way */
-		: (process.env.SPARE ?? "1"),
-	PER: "1",
-	OUT: results,
+		: (process.env.TESTOISE_SPARE ?? "1"),
+	TESTOISE_PER: "1",
+	TESTOISE_RUN_DIR: results,
 	// Libraries an earlier run's tests loaded: loaded in the parent, so that a copy that uses one can still be put back.
 	...(existsSync(out + "/libs.json") && !existsSync(out + "/nolibs")
-		? { LIBS: readFileSync(out + "/libs.json", "utf8") }
+		? { TESTOISE_LIBS: readFileSync(out + "/libs.json", "utf8") }
 		: {}),
 };
 const go = async (args: string[], extra: any) => {
@@ -416,13 +416,19 @@ const part = async (list: string[], dir: string, args: string[]) => {
 	if (!list.length) return 0;
 	rmSync(dir, { recursive: true, force: true });
 	mkdirSync(dir, { recursive: true });
-	let exit = await go(args, { TESTOISE_FILES: list.join("\n"), OUT: dir });
+	let exit = await go(args, {
+		TESTOISE_FILES: list.join("\n"),
+		TESTOISE_RUN_DIR: dir,
+	});
 	// (One of the libraries loaded ahead starts a thread, which no copy could take with it: without them from now on.)
-	if (existsSync(dir + "/threads") && env.LIBS) {
+	if (existsSync(dir + "/threads") && env.TESTOISE_LIBS) {
 		writeFileSync(out + "/nolibs", "");
-		delete env.LIBS;
+		delete env.TESTOISE_LIBS;
 		rmSync(dir + "/threads");
-		exit = await go(args, { TESTOISE_FILES: list.join("\n"), OUT: dir });
+		exit = await go(args, {
+			TESTOISE_FILES: list.join("\n"),
+			TESTOISE_RUN_DIR: dir,
+		});
 	}
 	for (const r of read(dir)) {
 		got.set(r.name, r);

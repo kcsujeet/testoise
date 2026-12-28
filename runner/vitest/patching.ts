@@ -38,9 +38,7 @@ export const patchFor = async (out: string, changed: string[]) => {
 		node?: string;
 		root: string;
 	};
-	const node =
-		process.env.PATCH_NODE ??
-		(made.node && existsSync(made.node) ? made.node : "node");
+	const node = made.node && existsSync(made.node) ? made.node : "node";
 	const r = Bun.spawn([node, import.meta.dir + "/patch.mjs", out, ...changed], {
 			cwd: made.root,
 			env: process.env,

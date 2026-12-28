@@ -1,5 +1,5 @@
 // A Jest "test runner" that runs nothing: it follows every file's imports with Jest's own resolver and Jest's own translated code, and writes them down,
-// with the project's settings. Used as `jest --testRunner=<this> -i`. OUT_DIR says where to write.
+// with the project's settings. Used as `jest --testRunner=<this> -i`. TESTOISE_OUT_DIR says where to write.
 const fs = require("node:fs"),
 	path = require("node:path"),
 	{ createRequire } = require("node:module"),
@@ -15,7 +15,7 @@ const all = (process.__aot ??= {
 	global: null,
 	environment: null,
 });
-const OUT = process.env.OUT_DIR;
+const OUT = process.env.TESTOISE_OUT_DIR;
 // The variables that translating a file asks for: one of them with another value needs a full build (refresh.ts).
 const noting = (run) => {
 	const real = process.env,
@@ -42,12 +42,12 @@ const settings = ["jest-cli", "@jest/core", "jest-config"].reduce(
 		process.argv[1],
 	),
 	{ extract, parse } = createRequire(settings)("jest-docblock");
-const only = process.env.ONLY_FILES
-		? JSON.parse(fs.readFileSync(process.env.ONLY_FILES, "utf8"))
+const only = process.env.TESTOISE_ONLY_FILES
+		? JSON.parse(fs.readFileSync(process.env.TESTOISE_ONLY_FILES, "utf8"))
 		: null,
 	known = new Set(only?.known);
 // Several collectors at once: each file is followed by the one that claims it first.
-const CLAIMS = process.env.CLAIMS,
+const CLAIMS = process.env.TESTOISE_CLAIMS,
 	claim = (p) => {
 		try {
 			fs.closeSync(
@@ -330,14 +330,14 @@ module.exports = async (
 		// The translator's source map, for the positions a report names (map.cjs). Kept now: Jest's cache may be gone by then.
 		const map =
 			!p.includes("/node_modules/") &&
-			process.env.KEEP &&
+			process.env.TESTOISE_KEEP &&
 			runtime.transformCache.getSourceMaps?.().get(p);
 		if (map)
 			try {
-				fs.mkdirSync(process.env.KEEP + "/maps", { recursive: true });
+				fs.mkdirSync(process.env.TESTOISE_KEEP + "/maps", { recursive: true });
 				fs.copyFileSync(
 					map,
-					process.env.KEEP +
+					process.env.TESTOISE_KEEP +
 						"/maps/" +
 						createHash("sha1").update(p).digest("hex"),
 				);

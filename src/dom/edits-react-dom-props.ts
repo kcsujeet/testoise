@@ -1,4 +1,4 @@
-// g3: React DOM's prop checks and DOM writes. Each edit is bound to the sha1 of the text of the function it changes.
+// React DOM's prop checks and DOM writes. Each edit is bound to the sha1 of the text of the function it changes.
 import { createHash } from "node:crypto";
 
 type Edit = (source: string) => string;
@@ -117,7 +117,7 @@ const known = (s: string) =>
 				)
 		: s;
 const CLIENT = /\/react-dom\/cjs\/react-dom-client\.development\.js$/;
-export const G3: [string, RegExp, Edit[]][] = [
+export const EDITS_REACT_DOM_PROPS: [string, RegExp, Edit[]][] = [
 	["names", CLIENT, [names]],
 	["nest", CLIENT, [nest]],
 	["update", CLIENT, [update]],

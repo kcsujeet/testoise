@@ -1,25 +1,5 @@
-// h5: React DOM. Each edit is bound to the sha1 of the text of the function it changes (as the edits before it leave that text).
-import { createHash } from "node:crypto";
-
-const whole = (s: string, head: string) => {
-	const i = s.indexOf(head);
-	if (i < 0) return null;
-	const j = s.indexOf("\n    }\n", i);
-	return j < 0 ? null : s.slice(i, j + 7);
-};
-const sha = (s: string) =>
-	createHash("sha1").update(s).digest("hex").slice(0, 16);
-// [first line, hashes of the versions whose text was compared]
-type At = [string, string];
-const all = (s: string, list: At[]) =>
-	list.every(([head, hashes]) => {
-		const b = whole(s, head);
-		return b !== null && hashes.split(" ").includes(sha(b));
-	});
-const change = (s: string, head: string, make: (old: string) => string) => {
-	const old = whole(s, head)!;
-	return s.replace(old, () => make(old));
-};
+// React DOM. Each edit is bound to the sha1 of the text of the function it changes (as the edits before it leave that text).
+import { type At, all, change } from "./edit-tools";
 
 // A component that React does not run again still looks, up to the root, for a context provider above it whose value has
 // changed (propagateParentContextChanges): some hundred fibers, nearly always to find none. React pushes and pops every
@@ -100,7 +80,11 @@ const text = (s: string) => {
 	);
 };
 
-export const EDITS_H5: [string, RegExp, ((source: string) => string)[]][] = [
+export const EDITS_REACT_DOM_WALKS: [
+	string,
+	RegExp,
+	((source: string) => string)[],
+][] = [
 	[
 		"walks",
 		/\/react-dom\/cjs\/react-dom-client\.development\.js$/,

@@ -1,4 +1,4 @@
-// h3: the test tools. Each edit is bound to the sha1 of the text of the function it changes.
+// The test tools. Each edit is bound to the sha1 of the text of the function it changes.
 import { createHash } from "node:crypto";
 
 type Edit = (source: string) => string;
@@ -38,7 +38,7 @@ const nodeText: Edit = (s) => {
   return Array.from(node.childNodes)`,
 	);
 };
-export const EDITS_H3: [string, RegExp, Edit[]][] = [
+export const EDITS_TESTING_LIBRARY: [string, RegExp, Edit[]][] = [
 	["pretty", /\/@testing-library\/dom\/dist\/pretty-dom\.js$/, [pretty]],
 	[
 		"node-text",

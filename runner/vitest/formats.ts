@@ -144,8 +144,7 @@ export const serve = (file: string, dir: string) => {
 			out[j] = { type: m[j]!.type, value: m[j]!.value };
 		return out as { type: string; value: string }[];
 	};
-	let news = new Map<string, Record<string, string>>(),
-		stats = { hits: 0, asked: 0 };
+	let news = new Map<string, Record<string, string>>();
 	// A file makes the same formatter again and again: its record is read from the table once.
 	const records = new Map<string, Record<string, number> | undefined>();
 	(globalThis as any)[Symbol.for("testoise.formats")] = {
@@ -161,13 +160,9 @@ export const serve = (file: string, dir: string) => {
 				known: found !== undefined || added !== undefined,
 				get(value: string) {
 					const text = added?.[value];
-					if (text !== undefined) {
-						stats.hits++;
-						return parts(text);
-					}
+					if (text !== undefined) return parts(text);
 					if (!found || !Object.prototype.hasOwnProperty.call(found, value))
 						return;
-					stats.hits++;
 					return fresh(found[value]!);
 				},
 				// What `format` gives: the parts joined, once for each output.
@@ -182,7 +177,6 @@ export const serve = (file: string, dir: string) => {
 								.map((p) => p.value)
 								.join("")),
 						);
-					stats.hits++;
 					return text;
 				},
 				// What `resolvedOptions` gives: strings, numbers and booleans, the locale first. Kept in two halves: many locales share the second.
@@ -220,7 +214,6 @@ export const serve = (file: string, dir: string) => {
 					added[OPTIONS] = text;
 				},
 				add(value: string, made: { type: string; value: string }[]) {
-					stats.asked++;
 					if (!added)
 						news.set(
 							key,
@@ -239,8 +232,6 @@ export const serve = (file: string, dir: string) => {
 	};
 	// What was learnt since the last call, to the journal (the memory it is in may be put back after this).
 	return () => {
-		if (process.env.FORMATS_SHOW)
-			process.stderr.write(`FORMATS ${JSON.stringify(stats)}\n`);
 		if (!news.size) return;
 		let out = "";
 		for (const [key, values] of news)

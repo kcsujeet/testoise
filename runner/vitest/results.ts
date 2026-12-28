@@ -248,7 +248,7 @@ export const take = (files: any[], threshold = 300, key = "") => {
 		modules: files.map((f) => summarize(f, threshold, found)),
 	};
 	sum.bad = found.bad;
-	const at = `${process.env.FORK}/seen-${Bun.hash(key).toString(36)}.json`;
+	const at = `${process.env.TESTOISE_FORK}/seen-${Bun.hash(key).toString(36)}.json`;
 	files.forEach(cut);
 	writeFileSync(at, json({ files, logs, snapshots, unhandled }));
 	logs = [];

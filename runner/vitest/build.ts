@@ -495,19 +495,16 @@ const places = Object.fromEntries([
 	...bundles.map((b, n) => [`pkg${n + 1}.cjs`, b.lines]),
 	...parts.map((part, n) => [`part${n + 1}.cjs`, part.lines]),
 ]);
-// (the "@base-ui/" spelling in warm.ts only widens what is left out)
 const { warm } = await import(here + "/warm");
-const warmed = T.projects.map((p: any) =>
-	warm(p, +(process.env.WARM_MIN ?? 2)),
-);
+const warmed = T.projects.map((p: any) => warm(p, 2));
 console.log(
 	"warm-up modules",
 	warmed.map((w: string[]) => w.length).join(" + "),
 );
 // Uncompiled, Bun takes a `// @bun` file one byte for one character: a minus sign in a test would arrive as three. There the parts are read
-// as the UTF-8 they are and evaluated, the same text on the same lines (run-fork.ts says PLAIN_TEXT). The compiled program keeps its require.
+// as the UTF-8 they are and evaluated, the same text on the same lines (run-fork.ts says TESTOISE_PLAIN_TEXT). The compiled program keeps its require.
 const TEXT = `const __text = (f) => { (0, eval)(require('node:fs').readFileSync(f, 'utf8') + '\\n//# sourceURL=' + f)(module.exports, require, module, f, ${JSON.stringify(out)}) };\n`;
-const all = `${head}${TEXT}${parts.map((_, n) => `process.env.PLAIN_TEXT ? __text(${JSON.stringify(`${out}/part${n + 1}.cjs`)}) : require("./part${n + 1}.cjs");`).join("\n")}\nglobalThis.__warm = ${JSON.stringify(warmed)};\nglobalThis.__lines = ${JSON.stringify(places)};\nglobalThis.__out = ${JSON.stringify(out)};\nglobalThis.__start();\n`;
+const all = `${head}${TEXT}${parts.map((_, n) => `process.env.TESTOISE_PLAIN_TEXT ? __text(${JSON.stringify(`${out}/part${n + 1}.cjs`)}) : require("./part${n + 1}.cjs");`).join("\n")}\nglobalThis.__warm = ${JSON.stringify(warmed)};\nglobalThis.__lines = ${JSON.stringify(places)};\nglobalThis.__out = ${JSON.stringify(out)};\nglobalThis.__start();\n`;
 writeFileSync(out + "/full.cjs", settable(all));
 // Which module a line of the program is in, for the stacks of a report (report.mjs).
 writeFileSync(out + "/lines.json", JSON.stringify(places));

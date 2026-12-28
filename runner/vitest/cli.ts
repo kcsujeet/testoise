@@ -18,6 +18,7 @@ const argv = process.argv.slice(2),
 	here = import.meta.dir,
 	home = resolve(here, "..");
 takeAlong();
+delete process.env.TESTOISE_ONLY; // the runner's own, for its second run (run-fork.ts)
 const stop = (why: string): never => {
 	console.error(`testoise: ${why}`);
 	process.exit(1);
@@ -87,7 +88,7 @@ else if (
 )
 	await theirs(`there is no "${args[0]}" here`);
 // Switched off on the command line: the settings file's own choice is not asked (collect.mjs).
-const off = { VITEST_NO_TYPECHECK: false, VITEST_NO_COVERAGE: false };
+const off = { TESTOISE_NO_TYPECHECK: false, TESTOISE_NO_COVERAGE: false };
 const related = args[0] === "related" ? (args.shift(), true) : false;
 for (let i = 0; i < args.length; i++) {
 	const a = args[i]!;
@@ -126,12 +127,12 @@ for (let i = 0; i < args.length; i++) {
 		case "coverage":
 		case "coverage.enabled":
 			if (on()) await theirs("there is no coverage here");
-			off.VITEST_NO_COVERAGE = true;
+			off.TESTOISE_NO_COVERAGE = true;
 			break;
 		case "typecheck":
 		case "typecheck.enabled":
 			if (on()) await theirs(`--${flag} is not done here`);
-			off.VITEST_NO_TYPECHECK = true;
+			off.TESTOISE_NO_TYPECHECK = true;
 			break;
 		case "ui":
 		case "browser":
@@ -263,15 +264,14 @@ rmSync(work, { recursive: true, force: true });
 mkdirSync(work, { recursive: true });
 const env: Record<string, string> = {
 	...(process.env as Record<string, string>),
-	UI_OUT: out,
-	O: out,
+	TESTOISE_BUILD_DIR: out,
 	TT_STRICT: "1",
 };
 for (const name of unasked) env[name] = "1";
-if (cli.config) env.VITEST_CONFIG = cli.config;
-if (cli.root) env.VITEST_ROOT = cli.root;
-env.REWIND =
-	process.env.REWIND ??
+if (cli.config) env.TESTOISE_CONFIG = cli.config;
+if (cli.root) env.TESTOISE_ROOT = cli.root;
+env.TESTOISE_REWIND =
+	process.env.TESTOISE_REWIND ??
 	`${home}/core/rewind.${process.platform === "linux" ? "so" : "dylib"}`;
 env.BUN_JSC_forceRAMSize ??= "500000000";
 // A function left out of a stack by a tail call is often the test itself. (Compiled code ignores this; a file run uncompiled does not.)
@@ -349,8 +349,8 @@ const second = !run.bail
 // The launcher, in this process (starting another is 15 ms): it ends the run itself, and hands over through `__theirs` when
 // the program could not be made.
 Object.assign(process.env, env, {
-	BUILD: out + "/make.sh",
-	PER: "1",
+	TESTOISE_BUILD: out + "/make.sh",
+	TESTOISE_PER: "1",
 	TT_W: String(run.workers ?? ""),
 	TT_REPORT: work,
 	TT_FLAGS: JSON.stringify(flags),

@@ -1,22 +1,8 @@
 // lazy.ts: an import of an installed package is run when it is first used, not where it is written.
 // `var _x = require("pkg")` becomes `var _x = __R.lazy(require, "pkg", () => require("pkg"))`, and every use of `_x` becomes `_x()`.
 // The runner decides at run time: only a package that was seen to load without changing anything is put off (see R.lazy).
-import { createRequire } from "module";
+import { load } from "./born";
 
-const tools = new Map<string, any>();
-const load = (p: string) => {
-	try {
-		const r = createRequire(p),
-			parser = r.resolve("@babel/parser"),
-			t = r.resolve("@babel/traverse");
-		const k = parser + t;
-		if (!tools.has(k))
-			tools.set(k, { parse: r(parser).parse, traverse: r(t).default ?? r(t) });
-		return tools.get(k);
-	} catch {
-		return null;
-	}
-};
 // Where the module a name stands for is known (`numberOf`), an import that is not put off asks for it by number: the runner's `require` does the
 // same with either, and by name it first looks the name up, in an object of this module's own that no engine cache knows (0.4% of a suite's time).
 // Only calls the parser finds (never text in a string), written over to the same length, so lines and columns stay.

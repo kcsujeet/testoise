@@ -86,5 +86,5 @@ export const writer = (T: any) => {
 		return out + code.slice(from);
 	};
 	return (code: string, file?: string) =>
-		`{'use strict';{${askKeys(writable(process.env.NODIRECT ? (file && tests.has(file) ? kept(code) : code) : direct(file && tests.has(file) ? kept(code) : code))).replace(/(?<![.\w$])process\.env\.NODE_ENV\b/g, "globalThis.process.env.NODE_ENV")}\n}}`;
+		`{'use strict';{${askKeys(writable(direct(file && tests.has(file) ? kept(code) : code))).replace(/(?<![.\w$])process\.env\.NODE_ENV\b/g, "globalThis.process.env.NODE_ENV")}\n}}`;
 };

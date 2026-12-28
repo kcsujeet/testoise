@@ -1,5 +1,6 @@
 // The reporter of the second run under Node (node-too.ts): keeps each file's tasks as a copy does (results.ts), for finish.ts.
 import fs from "node:fs";
+import "./gone.mjs";
 
 // The ways back up are left out; report.mjs puts them back.
 const cut = (task) => {
@@ -7,16 +8,6 @@ const cut = (task) => {
 	task.tasks?.forEach(cut);
 };
 const logs = [];
-// A launcher that was killed (SIGKILL) can ask nothing of us any more: what is left to write is not written (core/called-off.ts).
-const caller = +(process.env.TESTOISE_CALLER || 0);
-if (caller)
-	setInterval(() => {
-		try {
-			process.kill(caller, 0);
-		} catch {
-			process.exit(1);
-		}
-	}, 200).unref();
 export default class {
 	onUserConsoleLog(log) {
 		logs.push(log);

@@ -392,7 +392,7 @@ describe('other', () => { test.skip('s', () => {}) })
 				.trim(),
 		steps: [
 			...["waiting", "placed", "taken", "loading", "done", "set"].map((at) => ({
-				env: { CRASHTEST: at + ":b.test" },
+				env: { TESTOISE_CRASHTEST: at + ":b.test" },
 			})),
 			{ env: { OWN_CRASH: "1" } },
 		],
@@ -415,8 +415,8 @@ describe('other', () => { test.skip('s', () => {}) })
 				.trim(),
 		steps: [
 			{ args: ["--ci=false"] },
-			{ args: ["--ci=false"], env: { CRASHTEST: "taken:s.test" } },
-			{ args: ["--ci"], env: { CRASHTEST: "taken:s.test" } },
+			{ args: ["--ci=false"], env: { TESTOISE_CRASHTEST: "taken:s.test" } },
+			{ args: ["--ci"], env: { TESTOISE_CRASHTEST: "taken:s.test" } },
 		],
 	},
 	// A run called off from outside: its processes go with it, and it does not look like a passing one.

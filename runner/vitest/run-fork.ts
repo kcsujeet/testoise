@@ -1,8 +1,7 @@
 import { createHash } from "node:crypto";
 // run-fork.ts <out dir> <results.jsonl>: starts the program as the model to copy, and reads what the copies wrote.
-// PER=n: files per copy (not set: W copies that live to the end). ONLY, SEED, SKIP as for a look at one thing.
+// TESTOISE_PER=n: files per copy (not set: W copies that live to the end).
 import {
-	appendFileSync,
 	existsSync,
 	mkdirSync,
 	readdirSync,
@@ -20,18 +19,10 @@ import { own } from "./own";
 
 const [out, results] = process.argv.slice(2).map((p) => resolve(p)) as string[],
 	t0 = performance.now();
-const tl = (what: string) => {
-	if (process.env.TL)
-		appendFileSync(
-			process.env.TL,
-			`${process.pid} ${(performance.timeOrigin + performance.now()).toFixed(2)} ${(process.cpuUsage().user / 1000) | 0} L ${what}\n`,
-		);
-};
-tl("launcher starts");
 // (Programs started from here are handed `process.env`: cli.ts sets it in this process, and Bun's default does not follow.)
 const read = (f: string) => JSON.parse(readFileSync(`${out}/${f}`, "utf8")),
 	rebuild = async () =>
-		(await Bun.spawn([process.env.BUILD!], {
+		(await Bun.spawn([process.env.TESTOISE_BUILD!], {
 			env: process.env,
 			stdout: "ignore",
 			stderr: "inherit",
@@ -109,17 +100,12 @@ const patch = async (changed: string[]) => {
 			: ["nothing was built yet"];
 	if (!first.length) rmSync(out + "/patch.json", { force: true });
 	// Only the text of modules of the program changed: those are translated again, and the program takes the new text in their place.
-	if (
-		first.length &&
-		!process.env.NOPATCH &&
-		existsSync(out + "/full.aot") &&
-		(await patch(first))
-	)
+	if (first.length && existsSync(out + "/full.aot") && (await patch(first)))
 		console.log(
 			`NOTE ${first.length} edited file${first.length > 1 ? "s" : ""}: translated again, the rest of the program is kept`,
 		);
 	else if (first.length) {
-		if (!process.env.BUILD) {
+		if (!process.env.TESTOISE_BUILD) {
 			console.log(
 				`RESULT the program is older than ${first.length} of its files: build it again (${first[0]})`,
 			);
@@ -136,7 +122,6 @@ const patch = async (changed: string[]) => {
 			);
 	}
 }
-tl("checked for edits");
 // Beside the run: the program is started while the report's side gets ready (its colours and the like are ~9 ms to load).
 const speaking =
 	process.env.TT_REPORT && !process.env.TT_NEST
@@ -144,7 +129,8 @@ const speaking =
 		: undefined;
 // cli.ts: --maxWorkers, else what the settings say, else four.
 if (process.env.TT_REPORT)
-	process.env.W = process.env.TT_W || String(read("mods.json").workers ?? 4);
+	process.env.TESTOISE_WORKERS =
+		process.env.TT_W || String(read("mods.json").workers ?? 4);
 const projects = read("jobs.json");
 const times: Record<string, number> = existsSync(out + "/times.json")
 	? JSON.parse(readFileSync(out + "/times.json", "utf8"))
@@ -156,10 +142,11 @@ let jobs = projects.flatMap((p: any, project: number) =>
 		weight: times[file] ?? statSync(file).size / 100,
 	})),
 );
-if (process.env.ONLY)
-	jobs = jobs.filter((j: any) => new RegExp(process.env.ONLY!).test(j.file));
-if (process.env.SKIP)
-	jobs = jobs.filter((j: any) => !new RegExp(process.env.SKIP!).test(j.file));
+// The second run below: only the files that asked.
+if (process.env.TESTOISE_ONLY)
+	jobs = jobs.filter((j: any) =>
+		new RegExp(process.env.TESTOISE_ONLY!).test(j.file),
+	);
 // TT_PICK: the files cli.ts has had Vitest pick (name filters, --shard, --changed, ...), as [project, file].
 if (process.env.TT_PICK) {
 	const picked = new Set(
@@ -174,34 +161,6 @@ if (process.env.TT_PICK) {
 		picked.has(projects[j.project].name.replace(/ \(.*$/s, "") + "\0" + j.file),
 	);
 }
-// SPLIT=regexp:n (off by default): the files the project names run in n parts, each in a copy of its own. Only for files
-// whose tests do not lean on each other: a runner cannot know that.
-// n `auto`: from what the file took the last time, so that a part is at most a quarter of one place's share of the run (it never is
-// what the run waits for), and at least four parts a place (a part holds what it collected and ran: with fewer the peak of memory rises). Each part more costs a copy and a load.
-if (process.env.SPLIT) {
-	const [, name, n] = process.env.SPLIT.match(/^(.*):(\d+|auto)$/)!;
-	const places = +process.env.W! || 4,
-		share =
-			jobs.reduce((t: number, j: any) => t + (times[j.file] ?? 0), 0) / places;
-	const parts = (file: string) =>
-		n !== "auto"
-			? +n!
-			: Math.min(
-					32,
-					Math.max(
-						4 * places,
-						share ? Math.ceil((4 * (times[file] ?? 0)) / share) : 0,
-					),
-				);
-	jobs = jobs.flatMap((j: any) =>
-		new RegExp(name!).test(j.file)
-			? Array.from({ length: parts(j.file) }, (_, i) => ({
-					...j,
-					shard: [i, parts(j.file)],
-				}))
-			: [j],
-	);
-}
 if (!jobs.length && !process.env.TT_REPORT) {
 	console.log("RESULT no test file matches");
 	process.exit(1);
@@ -213,7 +172,7 @@ const onNode =
 		: undefined;
 const there: any[] = onNode?.remembered(jobs) ?? [];
 // How many of the places a program beside the main one gets: its share of the work, rounded up (what it leaves early the others take over; the other way round they would wait for it).
-const PLACES = +process.env.W! || 4,
+const PLACES = +process.env.TESTOISE_WORKERS! || 4,
 	load = (l: any[]) => l.reduce((n, j) => n + j.weight, 0),
 	all = load(jobs),
 	part = (l: any[], of = PLACES - 1) =>
@@ -234,19 +193,7 @@ const beside = onNode?.run(there, nodePlaces).finally(() => {
 	if (there.length) writeFileSync(NODE_DONE, "");
 });
 if (there.length) jobs = jobs.filter((j: any) => !there.includes(j));
-if (process.env.TIMES)
-	jobs = jobs.flatMap((j: any) => Array(+process.env.TIMES!).fill(j));
 jobs.sort((a: any, b: any) => b.weight - a.weight);
-if (process.env.INORDER)
-	jobs.sort((a: any, b: any) => (a.file < b.file ? -1 : 1));
-if (process.env.SEED) {
-	let s = +process.env.SEED;
-	const rnd = () => (s = (s * 48271) % 2147483647) / 2147483647;
-	for (let i = jobs.length - 1; i > 0; i--) {
-		const k = Math.floor(rnd() * (i + 1));
-		[jobs[i], jobs[k]] = [jobs[k], jobs[i]];
-	}
-}
 const env = {
 	...process.env,
 	NODE_ENV: process.env.NODE_ENV ?? "test",
@@ -275,8 +222,8 @@ const engine: Record<string, string> = {};
 engine.MIMALLOC_PURGE_DELAY = process.env.MIMALLOC_PURGE_DELAY ?? "-1"; // no thread of the allocator's own: core/cli.ts says why
 if (process.platform === "darwin")
 	engine.MallocLargeCache = process.env.MallocLargeCache ?? "0"; // no list shared with the kernel: the same place
-if (process.platform === "linux" && process.env.REWIND)
-	engine.LD_PRELOAD = process.env.REWIND; // it stands in for the system's madvise
+if (process.platform === "linux" && process.env.TESTOISE_REWIND)
+	engine.LD_PRELOAD = process.env.TESTOISE_REWIND; // it stands in for the system's madvise
 const cwd =
 	process.env.TT_CWD ?? projects[0].root.replace(/\/packages\/[^/]+$/, "");
 let rows: any[] = [],
@@ -302,7 +249,7 @@ const runPlain = (jobs: any[], at: number, more: Record<string, string> = {}) =>
 				? {}
 				: { BUN_JSC_useDFGJIT: process.env.BUN_JSC_useDFGJIT ?? "0" }),
 			...more,
-			W: String(at),
+			TESTOISE_WORKERS: String(at),
 		},
 		`-${programs++}`,
 	);
@@ -319,15 +266,13 @@ const run = async (
 	writeFileSync(
 		dir + "/jobs.json",
 		JSON.stringify(
-			jobs.map(({ project, file, shard, weight }: any) => ({
+			jobs.map(({ project, file, weight }: any) => ({
 				project,
 				file,
-				shard,
 				weight,
 			})),
 		),
 	);
-	tl("spawn");
 	writeFileSync(dir + "/beats", new Uint8Array(1 << 16));
 	const p = watch(
 		Bun.spawn({
@@ -338,15 +283,15 @@ const run = async (
 			env: {
 				...env,
 				...(plain ? {} : engine),
-				FORK: dir,
-				BEATS: dir + "/beats",
+				TESTOISE_FORK: dir,
+				TESTOISE_BEATS: dir + "/beats",
 				...more,
 				...(plain
 					? {
-							REWIND: "",
-							PER: "1",
+							TESTOISE_REWIND: "",
+							TESTOISE_PER: "1",
 							BUN_FEATURE_FLAG_DISABLE_ASYNC_TRANSPILER: "1",
-							PLAIN_TEXT: "1",
+							TESTOISE_PLAIN_TEXT: "1",
 						}
 					: {}),
 			},
@@ -356,17 +301,17 @@ const run = async (
 		dir + "/beats",
 	);
 	await p.exited;
-	tl("program ended");
-	if (existsSync(dir + "/helpers") && !env.NOWARM) {
+	if (existsSync(dir + "/helpers") && !env.TESTOISE_NOWARM) {
 		if (!told++)
 			console.log(
 				`NOTE a package or set-up file loaded ahead leaves ${readFileSync(dir + "/helpers", "utf8")} at work, which a copy would not have: every copy loads for itself`,
 			);
-		env.NOWARM = "1";
+		env.TESTOISE_NOWARM = "1";
 		keep(out + "/noload", bun);
 		return run(jobs, plain, more, part);
 	}
-	if (!plain) merge(process.env.FORMATS_FILE || out + "/formats.bin", dir);
+	if (!plain)
+		merge(process.env.TESTOISE_FORMATS_FILE || out + "/formats.bin", dir);
 	if (existsSync(dir + "/work"))
 		for (const l of readFileSync(dir + "/work", "utf8")
 			.trim()
@@ -387,7 +332,7 @@ const run = async (
 			.trim()
 			.split("\n")) {
 			const m = JSON.parse(line);
-			seen.add(`${m.project} ${m.file} ${m.part ?? ""}`);
+			seen.add(`${m.project} ${m.file}`);
 			errors.push(...m.errors.map((e: any) => ({ ...e, file: m.file })));
 			extra.push(
 				...m.extra.map((e: any) => ({
@@ -405,18 +350,13 @@ const run = async (
 				[...m.done, ...m.errors].some((r: any) => LOCKED.test(r.message ?? ""))
 			) {
 				redo.push(
-					jobs.find(
-						(j: any) =>
-							j.file === m.file &&
-							j.project === m.project &&
-							j.shard?.[0] === m.part,
-					),
+					jobs.find((j: any) => j.file === m.file && j.project === m.project),
 				);
 				if (m.errors.length) errors.splice(-m.errors.length);
 			} // what it said here does not count
 			else {
-				// (A file run whole only. Processor time, not time on the clock: on a busy machine that is several times longer.)
-				if (m.part === undefined && !(known[m.file] === when(m.file))) {
+				// (Processor time, not time on the clock: on a busy machine that is several times longer.)
+				if (!(known[m.file] === when(m.file))) {
 					const say = choice.ran(
 						`${projects[m.project].name} ${m.file}`,
 						m.file,
@@ -453,19 +393,17 @@ const run = async (
 			: "",
 		stoppedHere = wasStopped(died);
 	// A copy the launcher ended for silence (core/guard.ts): its file is run again, once, in a program that loads nothing ahead.
-	const unseen = jobs.filter(
-			(j) => !seen.has(`${j.project} ${j.file} ${j.shard?.[0] ?? ""}`),
-		),
+	const unseen = jobs.filter((j) => !seen.has(`${j.project} ${j.file}`)),
 		quiet = [...died.matchAll(/copy (\d+) wait status/g)].some((m) =>
 			silent.has(+m[1]!),
 		);
-	if (quiet && !more.AGAIN) {
+	if (quiet && !more.TESTOISE_AGAIN) {
 		console.log(
 			`NOTE ${unseen.map((j) => j.file.slice(cwd.length + 1)).join(", ")}: no sign of life for longer than its tests may take; run again on its own`,
 		);
-		await runPlain(unseen, +process.env.W! || 4, {
-			NOWARM: "1",
-			AGAIN: "1",
+		await runPlain(unseen, +process.env.TESTOISE_WORKERS! || 4, {
+			TESTOISE_NOWARM: "1",
+			TESTOISE_AGAIN: "1",
 			TESTOISE_QUIET_TIMES: "2",
 		});
 	} else
@@ -486,7 +424,7 @@ const run = async (
 	if (redo.length) {
 		for (const j of redo) known[j.file] = when(j.file);
 		keep(LIST, JSON.stringify({ bun, files: known }));
-		await runPlain(redo, +process.env.W! || 4);
+		await runPlain(redo, +process.env.TESTOISE_WORKERS! || 4);
 	}
 	// A trial whose tests ended otherwise: its results are not used.
 	if (differ.length) await run(differ, false, {}, `-back${programs++}`);
@@ -497,7 +435,7 @@ if (
 	existsSync(out + "/noload") &&
 	readFileSync(out + "/noload", "utf8") === Bun.version
 )
-	env.NOWARM = "1";
+	env.TESTOISE_NOWARM = "1";
 const LIST = out + "/plain.json",
 	bun = Bun.version,
 	when = (f: string) => statSync(f).mtimeMs;
@@ -512,20 +450,18 @@ const known: Record<string, number> = (() => {
 // Which others are faster uncompiled has been measured by earlier runs (core/engine.ts).
 const choice = engines(out + "/engine.json"),
 	key = (j: any) => `${projects[j.project].name} ${j.file}`;
-const picked =
-	process.env.PLAIN || !process.env.REWIND
-		? new Set<string>()
-		: choice.pick(
-				jobs
-					.filter((j: any) => !j.shard && known[j.file] !== when(j.file))
-					.map((j: any) => ({ key: key(j), path: j.file })),
-			);
-const apart =
-		process.env.PLAIN || !process.env.REWIND
-			? []
-			: jobs.filter(
-					(j: any) => known[j.file] === when(j.file) || picked.has(key(j)),
-				),
+const picked = !process.env.TESTOISE_REWIND
+	? new Set<string>()
+	: choice.pick(
+			jobs
+				.filter((j: any) => known[j.file] !== when(j.file))
+				.map((j: any) => ({ key: key(j), path: j.file })),
+		);
+const apart = !process.env.TESTOISE_REWIND
+		? []
+		: jobs.filter(
+				(j: any) => known[j.file] === when(j.file) || picked.has(key(j)),
+			),
 	others = jobs.filter((j: any) => !apart.includes(j));
 // (Where they are more than one place's share, one place would be the slowest of the four: they run first, in all four.)
 const node: [string, number, boolean][] = there.length
@@ -533,7 +469,7 @@ const node: [string, number, boolean][] = there.length
 		: [],
 	left = PLACES - (there.length ? nodePlaces : 0),
 	more = there.length
-		? { MORE_FILE: NODE_DONE, MORE_W: String(PLACES) }
+		? { TESTOISE_MORE_FILE: NODE_DONE, TESTOISE_MORE_W: String(PLACES) }
 		: undefined;
 if (
 	apart.length &&
@@ -542,38 +478,35 @@ if (
 ) {
 	if (more) await runPlain(apart, Math.max(left, 1), more);
 	else await run(apart, true);
-	await run(others, false, { PLACE_FREE: JSON.stringify(node) });
+	await run(others, false, { TESTOISE_PLACE_FREE: JSON.stringify(node) });
 } else if (apart.length && others.length) {
 	const PLACE_FREE = `${results}.free`,
-		PLACE_WANT = process.env.NOWANT ? "" : `${results}.want`;
+		PLACE_WANT = `${results}.want`;
 	rmSync(PLACE_FREE, { force: true });
-	if (PLACE_WANT)
-		for (const f of [PLACE_WANT, PLACE_WANT + ".go"])
-			rmSync(f, { force: true });
+	for (const f of [PLACE_WANT, PLACE_WANT + ".go"]) rmSync(f, { force: true });
 	const MORE = `${results}.more`;
 	rmSync(MORE, { force: true });
 	// some places beside the compiled program; once that has ended, its places take up the files still waiting
 	const wide = part(apart, left - 1);
 	await Promise.all([
 		runPlain(apart, wide, {
-			WANT_FILE: PLACE_WANT,
-			MORE_FILE: MORE,
-			MORE_W: String(left),
+			TESTOISE_WANT_FILE: PLACE_WANT,
+			TESTOISE_MORE_FILE: MORE,
+			TESTOISE_MORE_W: String(left),
 		}).then(() => writeFileSync(PLACE_FREE, "")),
 		run(others, false, {
-			PLACE_FREE: JSON.stringify([...node, [PLACE_FREE, wide, true]]),
-			PLACE_WANT,
+			TESTOISE_PLACE_FREE: JSON.stringify([...node, [PLACE_FREE, wide, true]]),
+			TESTOISE_PLACE_WANT: PLACE_WANT,
 		}).then(() => {
-			if (PLACE_WANT) writeFileSync(PLACE_WANT + ".go", "");
+			writeFileSync(PLACE_WANT + ".go", "");
 			writeFileSync(MORE, "");
 		}),
 	]);
-} else if (process.env.PLAIN || apart.length)
-	await runPlain(jobs, Math.max(left, 1), more);
+} else if (apart.length) await runPlain(jobs, Math.max(left, 1), more);
 else if (jobs.length)
-	await run(jobs, false, { PLACE_FREE: JSON.stringify(node) }); // (none: Vitest says so, finish.ts)
+	await run(jobs, false, { TESTOISE_PLACE_FREE: JSON.stringify(node) }); // (none: Vitest says so, finish.ts)
 choice.save();
-// Imports only a running test could name: noted for every later build. The first time, the program is built again (BUILD: the
+// Imports only a running test could name: noted for every later build. The first time, the program is built again (TESTOISE_BUILD: the
 // command) and the files that asked for them run again.
 if (extra.length) {
 	const had = existsSync(out + "/extra.json")
@@ -586,7 +519,7 @@ if (extra.length) {
 		],
 		more = all.length > had.length;
 	keep(out + "/extra.json", JSON.stringify(all));
-	if (more && process.env.BUILD) {
+	if (more && process.env.TESTOISE_BUILD) {
 		if (!(await rebuild())) {
 			console.log("RESULT the second build failed");
 			await (globalThis as any).__theirs?.();
@@ -602,7 +535,12 @@ if (extra.length) {
 			.map((f) => "^" + f.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&") + "$")
 			.join("|");
 		await Bun.spawn(["bun", import.meta.path, out, results + ".again"], {
-			env: { ...process.env, ONLY: only, BUILD: "", TT_NEST: "1" },
+			env: {
+				...process.env,
+				TESTOISE_ONLY: only,
+				TESTOISE_BUILD: "",
+				TT_NEST: "1",
+			},
 			stdout: "ignore",
 			stderr: "inherit",
 		}).exited;
@@ -714,10 +652,9 @@ if (
 	note = `testoise: ${names} ${silent.size ? "gave no sign of life for longer than its tests may take" : over()}; your Vitest ran ${stopped.size > 1 ? "them" : "it"}: ${saved.size === stopped.size ? "passed" : "not passed"}`;
 }
 if (abandoned()) process.exit(1); // started by a launcher that was killed: the programs have ended, and nothing is written
-tl("results read");
 writeFileSync(results!, rows.map((r) => JSON.stringify(r)).join("\n") + "\n");
 keep(out + "/errors.json", JSON.stringify(errors, null, 1));
-if (!process.env.ONLY && !process.env.SKIP)
+if (!process.env.TESTOISE_ONLY)
 	keep(out + "/times.json", JSON.stringify(times));
 const n: Record<string, number> = {};
 for (const r of rows) n[r.status] = (n[r.status] ?? 0) + 1;
@@ -745,6 +682,5 @@ if (process.env.TT_REPORT) {
 console.log(
 	`RESULT ${JSON.stringify(n)} errors ${errors.length} wall ${((performance.now() - t0) / 1000).toFixed(2)} s rerun-uncompiled ${again} | files ${stats.files} copies ${stats.copies.size} instructions ${work[0].toFixed(1)} G ticks ${work[1].toFixed(1)} G test-cpu ${(stats.cpu / 1000).toFixed(1)} s page-faults ${stats.faults}`,
 );
-tl("launcher ends");
 // As Vitest ends: a failed test, a file that could not load, or an error nobody caught is not a success.
 process.exit(n.failed || n["suite-error"] || errors.length ? 1 : 0);

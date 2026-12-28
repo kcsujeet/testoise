@@ -1,15 +1,19 @@
-import { G1 } from "./edits-g1";
-import { G3 } from "./edits-g3";
-import { EDITS_G4 } from "./edits-g4";
-import { EDITS_G5 } from "./edits-g5";
-import { EDITS_H3 } from "./edits-h3";
-import { EDITS_H5 } from "./edits-h5";
-import { EDITS_H6 } from "./edits-h6";
-import { EDITS_L1 } from "./edits-l1";
-import { EDITS_S3 } from "./edits-s3";
-import { EDITS_S6, EDITS_S6_EMOTION, EDITS_S6_JSX } from "./edits-s6";
-import { EDITS_S12 } from "./edits-s12";
-import { EDITS_S14 } from "./edits-s14";
+import { EDITS_HOTKEY_UPDATES } from "./edits-hotkey-updates";
+import { EDITS_HOTKEYS_ROUTES } from "./edits-hotkeys-routes";
+import {
+	EDITS_EMOTION,
+	EDITS_HOOK_TYPES,
+	EDITS_JSX,
+} from "./edits-jsx-emotion";
+import { EDITS_LIBRARIES } from "./edits-libraries";
+import { EDITS_QUERY_COMPARE } from "./edits-query-compare";
+import { EDITS_REACT_DOM_COMMIT } from "./edits-react-dom-commit";
+import { EDITS_REACT_DOM_PROPS } from "./edits-react-dom-props";
+import { EDITS_REACT_DOM_WALKS } from "./edits-react-dom-walks";
+import { EDITS_REACT_ELEMENT } from "./edits-react-element";
+import { EDITS_REACT_HOOKS } from "./edits-react-hooks";
+import { EDITS_TESTING_LIBRARY } from "./edits-testing-library";
+import { EDITS_USER_EVENT } from "./edits-user-event";
 
 // Small edits to React and Emotion, made as they load. They save time and change two things a test could see:
 // - `<Profiler>` times read 0.
@@ -103,7 +107,7 @@ const REMEMBER: Edit[] = [
 		(_: string, names: string) => `var theme = props.theme, own = theme != null;
       if (!own) theme = React__namespace.useContext(react.ThemeContext);
       ${names}var __ci = classInterpolations.length === 0 ? "" : classInterpolations.join("\\u0001");
-      var serialized = __memo ? __M.find(__memo, props, theme, cache, __ci, styles, classInterpolations, serialize.serializeStyles, own) : undefined;
+      var serialized = __memo ? __M.find(__memo, props, theme, cache, __ci, serialize.serializeStyles) : undefined;
       if (serialized === undefined) {
         var mergedProps = props;
         if (!own) { mergedProps = {}; for (var key in props) mergedProps[key] = props[key]; mergedProps.theme = theme; }
@@ -152,7 +156,9 @@ EDITS.push([
 	],
 ]);
 // Under the name of the other edit of the same file: a version that fits neither is said once.
-EDITS.find((e) => e[0] === "now")![2].push(...G3.flatMap((e) => e[2]));
+EDITS.find((e) => e[0] === "now")![2].push(
+	...EDITS_REACT_DOM_PROPS.flatMap((e) => e[2]),
+);
 const said = new Set();
 export const edit = (path: string, source: string) => {
 	for (const [name, files, list] of EDITS)
@@ -205,20 +211,26 @@ export const restartable = (path: string, source: string) => {
 	);
 };
 EDITS.push(
-	...EDITS_G4,
-	...EDITS_G5,
-	...EDITS_H3,
-	...EDITS_H6,
-	...EDITS_S14,
-	...EDITS_L1,
+	...EDITS_REACT_HOOKS,
+	...EDITS_LIBRARIES,
+	...EDITS_TESTING_LIBRARY,
+	...EDITS_HOTKEYS_ROUTES,
+	...EDITS_HOTKEY_UPDATES,
+	...EDITS_USER_EVENT,
 );
 // Last: their hashes are of the text the others leave.
-EDITS.push(...G1);
+EDITS.push(...EDITS_REACT_ELEMENT);
 // Under the hooks edit of the same file, after it: an unknown version of React is not said once more.
-EDITS.find((e) => e[0] === "hooks")![2].push(...EDITS_H5.flatMap((e) => e[2]));
-EDITS.find((e) => e[0] === "hooks")![2].push(...EDITS_S6.flatMap((e) => e[2]));
-EDITS.find((e) => e[0] === "hooks")![2].push(...EDITS_S12.flatMap((e) => e[2]));
-EDITS.push(...EDITS_S6_JSX);
-// After G1 as well, whose hashes are of the text before.
-EDITS.push(...EDITS_S6_EMOTION);
-EDITS.push(...EDITS_S3);
+EDITS.find((e) => e[0] === "hooks")![2].push(
+	...EDITS_REACT_DOM_WALKS.flatMap((e) => e[2]),
+);
+EDITS.find((e) => e[0] === "hooks")![2].push(
+	...EDITS_HOOK_TYPES.flatMap((e) => e[2]),
+);
+EDITS.find((e) => e[0] === "hooks")![2].push(
+	...EDITS_REACT_DOM_COMMIT.flatMap((e) => e[2]),
+);
+EDITS.push(...EDITS_JSX);
+// After the element edits as well, whose hashes are of the text before.
+EDITS.push(...EDITS_EMOTION);
+EDITS.push(...EDITS_QUERY_COMPARE);

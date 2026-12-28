@@ -1,4 +1,4 @@
-# feature: what a team does with `vitest run`, on stock Vitest and on our runner
+# What a team does with `vitest run`, on stock Vitest and on our runner
 
 `node run.mjs [name pattern]` runs every case of `cases.mjs` by the project's own Vitest and by `../../vitest/cli.ts`, each on a
 fresh copy of a small project, and compares what they print, their exit codes and the files they leave (times are taken out).

@@ -154,11 +154,11 @@ const failed = (out) =>
 	!!out.error || out.tests.some((t) => t.status === "failed");
 module.exports.bailed = (env) => {
 	try {
-		return fs.statSync(env.BAIL).size >= +env.BAIL_AFTER;
+		return fs.statSync(env.TESTOISE_BAIL).size >= +env.TESTOISE_BAIL_AFTER;
 	} catch {
 		return false;
 	}
 };
 module.exports.count = (env, out) => {
-	if (failed(out)) fs.appendFileSync(env.BAIL, "x");
+	if (failed(out)) fs.appendFileSync(env.TESTOISE_BAIL, "x");
 };

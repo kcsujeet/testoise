@@ -1,7 +1,7 @@
 // flat.ts: packages built with esbuild (tsup, for one) hand out every export through two functions: `module.exports` has a getter that reads the same name,
 // by key, from an inner object, whose getter gives the binding. And they read React through a copy of its exports made of such getters. Here the outer object
 // gets the inner getter itself, and a copy that is only ever asked for known names gives way to the object it copies (__R.gives, .arrow, .names in runner.cjs).
-// Only where the helpers read exactly as esbuild writes them. Off with NO_FLAT=1.
+// Only where the helpers read exactly as esbuild writes them.
 import { load } from "./born";
 
 const COPY =

@@ -1,17 +1,8 @@
-import { createHash } from "node:crypto";
+import { sha, whole } from "./edit-tools";
 
 // React's hook machinery without the work nobody can see. Every replacement is bound to the exact text of the function it
 // was made for; any other text runs untouched.
 
-// The text from `head` to the function's closing line.
-const whole = (s: string, head: string, end: string) => {
-	const i = s.indexOf(head);
-	if (i < 0) return null;
-	const j = s.indexOf(end, i);
-	return j < 0 ? null : s.slice(i, j + end.length);
-};
-const sha = (s: string) =>
-	createHash("sha1").update(s).digest("hex").slice(0, 16);
 // [first line, hash of the whole function, the new text made from the old one]
 type Swap = [string, string, (old: string) => string];
 const swaps = (end: string, list: Swap[]) =>
@@ -105,7 +96,11 @@ const parents = (old: string) =>
 			"} else if (parent === transitionProvider) {",
 		);
 
-export const EDITS_G4: [string, RegExp, ((source: string) => string)[]][] = [
+export const EDITS_REACT_HOOKS: [
+	string,
+	RegExp,
+	((source: string) => string)[],
+][] = [
 	[
 		"dispatcher",
 		/\/react\/cjs\/react\.development\.js$/,

@@ -19,8 +19,8 @@ const vitest = await createVitest("test", {
 	watch: false,
 	run: true,
 	reporters: [],
-	config: process.env.VITEST_CONFIG,
-	root: process.env.VITEST_ROOT,
+	config: process.env.TESTOISE_CONFIG,
+	root: process.env.TESTOISE_ROOT,
 });
 // Every name a module asks for as it is written: imports, and what it mocks.
 const asks = (code) =>

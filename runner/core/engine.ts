@@ -15,7 +15,7 @@ type Seen = {
 	o?: string;
 	no?: string;
 };
-const LONG = +(process.env.ENGINE_LONG ?? 2000),
+const LONG = 2000,
 	GAIN = 0.6,
 	TRIALS = 2;
 export const outcome = (tests: [name: string, status: string][]) =>
@@ -28,8 +28,7 @@ export const outcome = (tests: [name: string, status: string][]) =>
 		)
 		.digest("hex");
 export const engines = (list: string) => {
-	const bun = Bun.version,
-		off = process.env.ENGINE === "0";
+	const bun = Bun.version;
 	const files: Record<string, Seen> = (() => {
 		try {
 			const l = JSON.parse(readFileSync(list, "utf8"));
@@ -48,7 +47,6 @@ export const engines = (list: string) => {
 		// Of these files, the ones to run uncompiled this time: those found faster so, and a few long ones not yet tried.
 		pick(all: { key: string; path: string }[]) {
 			const out = new Set<string>();
-			if (off) return out;
 			let trials = 0;
 			for (const { key, path } of all) {
 				const f = files[key];

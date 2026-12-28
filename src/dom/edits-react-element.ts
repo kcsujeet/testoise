@@ -1,10 +1,8 @@
-import { createHash } from "node:crypto";
+import { sha } from "./edit-tools";
 
 // Creating a React element with less work. Each edit is made for one exact text (its sha1); any other is left alone and said
 // once. These run after the edits in edits.ts.
 type Change = (source: string) => string;
-const sha = (text: string) =>
-	createHash("sha1").update(text).digest("hex").slice(0, 16);
 
 // react-jsx-runtime.development.js, react.development.js: the element class lists its public fields. The compiler then knows the
 // shape of an element and writes the fields directly (without the list it wrote six of them by name in the jsx runtime).
@@ -58,7 +56,7 @@ const hand: Change = (s) =>
 			: all,
 	);
 
-export const G1: [string, RegExp, Change[]][] = [
+export const EDITS_REACT_ELEMENT: [string, RegExp, Change[]][] = [
 	[
 		"element-fields",
 		/\/react\/cjs\/react(-jsx-runtime|-jsx-dev-runtime)?\.development\.js$/,
