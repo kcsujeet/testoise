@@ -50,8 +50,8 @@ const replacers = (cwd: string) => {
 		}
 	return out;
 };
-// Jest's `__mocks__` folders: a file beside a module stands in for it where `jest.mock` names it without a factory; one
-// named after a package stands in for that package in every test file.
+// `__mocks__` folders, used as `bun test` uses them, where `jest.mock` names a module without a factory: a file beside
+// the module stands in for it, and so does one in the project's own folder named after a package.
 const EXT = /\.[mc]?[jt]sx?$/;
 const manualMocks = (cwd: string) => {
 	const beside = new Map<string, string>(),
@@ -73,7 +73,7 @@ const manualMocks = (cwd: string) => {
 			.map((x) => folder + "/" + name + x)
 			.find((x) => existsSync(x));
 		if (near) beside.set(near, f);
-		else
+		else if (folder === cwd)
 			try {
 				const p = Bun.resolveSync(name, folder);
 				if (p.includes("/node_modules/")) packages.set(p, f);
@@ -442,7 +442,6 @@ export const build = async (
 	const preloads = [...new Set(setups.flat())];
 	const manual = manualMocks(cwd);
 	const ours = [...new Set([...preloads, ...files, ...replacers(cwd), ...manual.files])];
-	for (const p of manual.packages.keys()) mocked.set(p, false);
 	// Bun's plugins a preload registers hold for the build too: such a preload exports the plugin as its default.
 	const plugins: any[] = [];
 	for (const p of preloads)
@@ -673,8 +672,7 @@ export const build = async (
 						({ path: wrap }: any) => {
 							const path = wrap.slice(5),
 								code = CODE.test(path),
-								stands = manual.packages.get(path),
-								byHand = stands ?? manual.beside.get(path);
+								byHand = manual.beside.get(path) ?? manual.packages.get(path);
 							const src = code ? readFileSync(path, "utf8") : "",
 								esm = !code || /^\s*(import|export)\b/m.test(src);
 							const names = !code
@@ -693,7 +691,7 @@ export const build = async (
 							return {
 								loader: "js",
 								resolveDir: dirname(path),
-								contents: `require(${JSON.stringify(here + "/rt/mocks.ts")}).wrap(module, ${JSON.stringify(path)}, ${real}, ${JSON.stringify(names)}${stands ? `, () => require(${JSON.stringify(stands)})` : ""})`,
+								contents: `require(${JSON.stringify(here + "/rt/mocks.ts")}).wrap(module, ${JSON.stringify(path)}, ${real}, ${JSON.stringify(names)})`,
 							};
 						},
 					);

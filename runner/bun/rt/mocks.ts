@@ -6,7 +6,6 @@ type Entry = {
 	now?: any; // what stands in for the module
 	whole?: boolean; // the mock is the module (Jest); else what it does not name stays as it was (`bun test`)
 	over: Record<string, any>; // spies
-	byHand?: () => any; // a package's `__mocks__` file
 	add: (names: string[]) => void;
 };
 const known = new Map<string, Entry>(),
@@ -43,15 +42,12 @@ export const wrap = (
 	path: string,
 	load: () => any,
 	names: string[] | null,
-	byHand?: () => any,
 ) => {
 	make(path, load);
-	const mocked =
-		given.has(path) || (byHand !== undefined && !unmocked.has(path));
 	if (!names) {
 		// A CommonJS function can't be written into: a mock that is there when it loads is the module.
-		if (mocked) {
-			module.exports = given.has(path) ? given.get(path) : byHand!();
+		if (given.has(path)) {
+			module.exports = given.get(path);
 			return;
 		}
 		const real = load();
@@ -68,7 +64,6 @@ export const wrap = (
 	const e: Entry = {
 		load,
 		over: {},
-		byHand,
 		add: (more) => {
 			for (const n of more)
 				if (n !== "__esModule" && !Object.hasOwn(out, n))
@@ -90,7 +85,6 @@ export const wrap = (
 	known.set(path, e);
 	e.add(names);
 	if (given.has(path)) set(e, given.get(path), wholes.has(path));
-	else if (byHand && !unmocked.has(path)) set(e, byHand(), false);
 	else realOf(e);
 };
 const jestOf = (): any => import.meta.require(["bun", "test"].join(":")).jest;
