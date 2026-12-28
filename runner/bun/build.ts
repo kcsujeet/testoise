@@ -286,6 +286,42 @@ const lookups = (src: string, path: string) => {
 	);
 };
 
+// A package that requires a file it names as it runs (moment its locales, through another name for `require`): the
+// bundle holds no such file, so each one in the folder named is written in, to be loaded when it is asked for.
+const folders = (src: string, path: string) => {
+	const names = [
+		"require",
+		...[...src.matchAll(/([\w$]+)\s*=\s*require\s*;/g)].map((m) => m[1]!),
+	];
+	const tables: string[] = [];
+	const out = src.replace(
+		/(?<![\w$.])([\w$]+)\(\s*(["'])(\.\.?\/(?:[\w@-][\w.@-]*\/)*)\2\s*\+\s*([\w$]+)\s*\)/g,
+		(all, call: string, _q, folder: string, name: string) => {
+			if (!names.includes(call)) return all;
+			let files: string[];
+			try {
+				files = readdirSync(resolve(dirname(path), folder));
+			} catch {
+				return all;
+			}
+			const entries = files.flatMap((f) => {
+				const stem = f.match(/^(.+)(?<!\.d)\.(c?js|json)$/)?.[1];
+				return stem
+					? [stem, f].map(
+							(k) =>
+								`${JSON.stringify(folder + k)}:()=>require(${JSON.stringify(folder + f)})`,
+						)
+					: [];
+			});
+			const table = `__testoiseFolder${tables.length}`,
+				asked = `${JSON.stringify(folder)}+${name}`;
+			tables.push(`var ${table}={__proto__:null,${entries.join(",")}};`);
+			return `(${table}[${asked}]?${table}[${asked}]():${call}(${asked}))`;
+		},
+	);
+	return tables.length ? `${out}\n${tables.join("\n")}\n` : src;
+};
+
 // Where a module says it is, it has to say so in the bundle too.
 const META = /\bimport\.meta\.(dirname|dir|filename|path|file|url)\b/g;
 const value = (k: string, path: string) =>
@@ -674,6 +710,7 @@ export const build = async (
 							);
 							if (o.edits && !/\.[mc]?ts$/.test(path)) src = edit(path, src);
 							if (src.includes("import.meta.")) src = named(src, path);
+							if (src.includes("require")) src = folders(src, path);
 							if (src === was) return;
 							return {
 								loader: /\.[mc]?ts$/.test(path) ? "ts" : "js",
@@ -701,7 +738,7 @@ export const build = async (
 									path.includes("/__mocks__/"))
 							)
 								src = '"use no memo";' + src;
-							if (own.has(path)) src = lookups(src, path);
+							if (own.has(path)) src = folders(lookups(src, path), path);
 							src = src.replace(
 								/(\bfrom\s*|\brequire\(\s*|\bimport\(\s*|\bimport\s+)(["'])(bun:test|@jest\/globals|vitest)\2/g,
 								(_, a) => a + JSON.stringify(here + "/rt/bun-test.ts"),

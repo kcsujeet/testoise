@@ -1,0 +1,19 @@
+# A file required by a name made as the program runs, by the package's own `require` or another name for it.
+mkdir -p node_modules/words/of
+echo '{"name":"words","main":"index.js"}' > node_modules/words/package.json
+cat > node_modules/words/index.js <<'E'
+var seen = {}
+exports.add = function (k, v) { seen[k] = v }
+exports.load = function (n) { var other; other = require; other('./of/' + n); return seen[n] }
+exports.plain = function (n) { return require('./of/' + n) }
+E
+echo "require('..').add('a', 'first'); module.exports = 1" > node_modules/words/of/a.js
+echo "require('..').add('b', 'second'); module.exports = 2" > node_modules/words/of/b.js
+mkdir more; echo "module.exports = 3" > more/c.js
+cat > a.test.ts <<'E'
+import {test, expect} from 'bun:test'
+import {load, plain} from 'words'
+const own = (n: string) => require('./more/' + n)
+test('loaded', () => expect([load('a'), plain('b'), load('b'), own('c')]).toEqual(['first', 2, 'second', 3]))
+test('none', () => expect(() => load('z')).toThrow())
+E
