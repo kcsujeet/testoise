@@ -58,6 +58,32 @@ export const block = (name: string, parent: Block | null): Block => ({
 // `--globals=vitest`: a hook or a test is handed Vitest's context, not Jest's `done`.
 // The runtime's own timers, taken before a preload puts a page's in their place (whose clock may run ahead).
 export const real = { setTimeout, clearTimeout, setImmediate };
+// A test that returns at once is followed by one turn of the loop, so that a rejection it left is told as its own. `bun
+// test` turns no loop there: what was waiting for a turn already (a page's frame, React's work) must not run in ours.
+let holding = false;
+const cancel = clearImmediate;
+const queued = (f: Fn, a: any[]): any => {
+	const handle: any = real.setImmediate(() => {
+		if (holding) handle.again = queued(f, a);
+		else f(...a);
+	});
+	return handle;
+};
+globalThis.setImmediate = Object.assign(
+	(f: Fn, ...a: any[]) =>
+		typeof f === "function" ? queued(f, a) : real.setImmediate(f),
+	setImmediate,
+) as any;
+globalThis.clearImmediate = ((handle: any) => {
+	for (; handle; handle = handle.again) cancel(handle);
+}) as any;
+export const turnOnly = (done: () => void) => {
+	holding = true;
+	real.setImmediate(() => {
+		holding = false;
+		done();
+	});
+};
 (globalThis as any).__testoiseImmediate = setImmediate;
 export const state = {
 	likeVitest: false,

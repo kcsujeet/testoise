@@ -18,6 +18,7 @@ import {
 	type Hook,
 	real,
 	state,
+	turnOnly,
 	vitestMatchers,
 } from "./bun-test";
 import { errorText, ms } from "./print";
@@ -88,7 +89,7 @@ const call = (fn: Fn, ms: number, turn = false) =>
 					});
 				const r = state.vitest ? fn(context()) : fn();
 				const over = () =>
-					own && !waited ? realImmediate(() => end()) : end();
+					own && !waited ? turnOnly(() => end()) : end();
 				if (r?.then) r.then(over, (e: any) => end(e ?? new Error("rejected")));
 				else over();
 			}
@@ -97,7 +98,7 @@ const call = (fn: Fn, ms: number, turn = false) =>
 			// (A test that throws at once also waits its one turn: what it left is printed after its own error, and is its own.)
 			if (!turn || state.vitest) end(e);
 			else
-				realImmediate(() => {
+				turnOnly(() => {
 					if (!thrown) return end(e);
 					thrown.all.unshift(e);
 					end(thrown);
