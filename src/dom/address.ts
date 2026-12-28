@@ -724,7 +724,7 @@ for (const [k, v] of Object.entries({
 for (const k of ["alert", "confirm", "prompt", "print", "scrollTo", "scrollBy"])
 	define(k, () => unsupported(`window.${k}`));
 // Everything asked for in one frame runs together, as when a browser paints. A frame asked for outside a frame comes next,
-// behind the timers already waiting; one asked for inside a frame (a loop) comes 16 ms later. Frames never land on a clock a test has put in place.
+// behind the timers already waiting; one asked for inside a frame (a loop) comes a frame later. Frames never land on a clock a test has put in place.
 let shown = -1e9,
 	painting = false,
 	frameId = 0,
@@ -734,10 +734,24 @@ const later = (f: any, ms: number) =>
 // There is no screen to wait for, so a frame comes as soon as the running code is done. Frames asked for by a frame
 // come at once a few times (an entry animation that is skipped needs two), then at a screen's pace, so that an
 // animation that never ends does not keep the processor busy.
-const QUICK_FRAMES = 4;
-let nested = 0;
+const QUICK_FRAMES = 4,
+	TURNS = 10,
+	// As jsdom's: 1000 / 60, which its timer rounds up.
+	FRAME = 17;
+let nested = 0,
+	since = 0,
+	turns = 0,
+	due = 0;
 const paint = () => {
 	if (!asked.size) return;
+	// What is due before the frame would be comes first, also when it was asked for later. Behind work that never stops asking
+	// for more, a frame waits a few turns or a third of its time, as other short waits do.
+	const left = due - performance.now(),
+		before = left > 0 && (globalThis as any).__dueWithin?.(left);
+	if (before === "now") {
+		if (++turns < TURNS || performance.now() - since < FRAME / 3)
+			return void later(paint, 0);
+	} else if (before) return void later(paint, left);
 	const all = asked;
 	asked = new Map();
 	shown = performance.now();
@@ -760,7 +774,15 @@ define("requestAnimationFrame", (f: any) => {
 	asked.set(++frameId, f);
 	if (asked.size === 1) {
 		nested = painting ? nested + 1 : 0;
-		later(paint, nested > QUICK_FRAMES ? 16 : 0);
+		since = performance.now();
+		turns = 0;
+		// `due` is when the last one would have come: the next is a frame after that, however early that one was
+		// (within reason: a long row of them must not hold back the next for seconds).
+		due = Math.min(Math.max(due, since), since + QUICK_FRAMES * FRAME) + FRAME;
+		later(
+			paint,
+			nested > QUICK_FRAMES || (globalThis as any).__realTime ? FRAME : 0,
+		);
 	}
 	return frameId;
 });
@@ -771,6 +793,7 @@ define("cancelAnimationFrame", (id: any) => {
 	asked = new Map();
 	painting = false;
 	shown = -1e9;
+	due = 0;
 };
 
 // ---------- small browser parts that need no page

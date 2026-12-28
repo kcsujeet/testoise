@@ -240,6 +240,12 @@ const start = () => {
 		g.__testStart = () => {
 			spent = 0;
 		};
+		// Is a timer due within so many ms, or even now?
+		g.__dueWithin = (ms: number) =>
+			!g.__fakeClock &&
+			(q.some((h) => h.f)
+				? "now"
+				: late.length > 0 && late[0]!.due <= now() + ms);
 		// Waits until what is due now has run (at most `ms`): a job cut off half way leaves its library thinking it still runs.
 		// The same for the next animation frame. A loop that never ends is left after a few.
 		g.__drain = (ms = 50) =>
