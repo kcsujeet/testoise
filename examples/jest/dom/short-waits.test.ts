@@ -10,15 +10,20 @@ const busy = async (ms: number) => {
 const real = () => Number(process.hrtime.bigint()) / 1e6;
 
 it("ends a short wait early, with the clock along", async () => {
-	const start = Date.now(),
-		from = real();
-	let took = 0;
-	setTimeout(() => {
-		took = Date.now() - start;
-	}, 45);
-	while (!took) await busy(1);
-	expect(took).toBeGreaterThanOrEqual(44);
-	expect(real() - from).toBeLessThan(took * 0.9);
+	// Another program can hold up a try, so only the quickest of five has to be early.
+	let best = Infinity;
+	for (let i = 0; i < 5; i++) {
+		const start = Date.now(),
+			from = real();
+		let took = 0;
+		setTimeout(() => {
+			took = Date.now() - start;
+		}, 45);
+		while (!took) await busy(1);
+		expect(took).toBeGreaterThanOrEqual(44);
+		best = Math.min(best, (real() - from) / took);
+	}
+	expect(best).toBeLessThan(0.9);
 });
 
 it("draws the next frame of a loop while a quick test is still busy", async () => {

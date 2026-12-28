@@ -776,26 +776,21 @@ const later = (f: any, ms: number) =>
 // come at once a few times (an entry animation that is skipped needs two), then at a screen's pace, so that an
 // animation that never ends does not keep the processor busy.
 const QUICK_FRAMES = 4,
-	TURNS = 10,
+	TURNS = 3,
 	// As jsdom's: 1000 / 60, which its timer rounds up.
 	FRAME = 17;
 let nested = 0,
-	since = 0,
 	turns = 0,
 	due = 0;
 const paint = () => {
 	if (!asked.size) return;
-	// What is due before the frame would be comes first, also when it was asked for later. Behind work that never stops asking
-	// for more, a frame waits a few turns or a third of its time, as other short waits do.
+	// What is due before the frame would be comes first, also when it was asked for later. Behind work that keeps asking for more,
+	// a frame waits a few turns only: a click by user-event is a row of zero timers, and in a slower DOM a frame falls inside it.
 	const left = Math.max(0, due - performance.now()),
 		before = (globalThis as any).__dueWithin?.(left);
 	if (before && (before === "now" || !left)) {
 		// (one of a long loop has waited already)
-		if (
-			nested <= QUICK_FRAMES &&
-			(++turns < TURNS || performance.now() - since < FRAME / 3)
-		)
-			return void later(paint, 0);
+		if (nested <= QUICK_FRAMES && ++turns < TURNS) return void later(paint, 0);
 	} else if (before) return void later(paint, left);
 	// The clock comes along, so that what is asked for next is counted from this frame.
 	if (left > 0) (globalThis as any).__skip?.(left);
@@ -821,9 +816,8 @@ define("requestAnimationFrame", (f: any) => {
 	asked.set(++frameId, f);
 	if (asked.size === 1) {
 		nested = painting ? nested + 1 : 0;
-		since = performance.now();
 		turns = 0;
-		due = since + FRAME;
+		due = performance.now() + FRAME;
 		later(
 			paint,
 			nested > QUICK_FRAMES || (globalThis as any).__realTime ? FRAME : 0,

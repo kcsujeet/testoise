@@ -160,6 +160,9 @@ EDITS.find((e) => e[0] === "now")![2].push(
 	...EDITS_REACT_DOM_PROPS.flatMap((e) => e[2]),
 );
 const said = new Set();
+// Is there an edit for this file?
+export const editable = (path: string) =>
+	EDITS.some(([, files]) => files.test(path));
 export const edit = (path: string, source: string) => {
 	for (const [name, files, list] of EDITS)
 		if (files.test(path))

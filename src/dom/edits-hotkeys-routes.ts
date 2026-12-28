@@ -22,23 +22,27 @@ const swap = (
 	}, body);
 
 // react-aria `useId` registers the same ref with the same id in a FinalizationRegistry on every render; once does the same.
-const ids = (body: string) =>
-	"var testoiseRegistered = new WeakMap();\n" +
-	swap(
-		body,
-		[
-			"if ($7ac82d1fee77eb8a$var$registry) $7ac82d1fee77eb8a$var$registry.register(cleanupRef, res);",
-			`if ($7ac82d1fee77eb8a$var$registry && testoiseRegistered.get(cleanupRef) !== res) {
-        $7ac82d1fee77eb8a$var$registry.register(cleanupRef, res);
+const ids = (body: string) => {
+	const registry = /\$\w+\$var\$registry/.exec(body)![0];
+	return (
+		"var testoiseRegistered = new WeakMap();\n" +
+		swap(
+			body,
+			[
+				`if (${registry}) ${registry}.register(cleanupRef, res);`,
+				`if (${registry} && testoiseRegistered.get(cleanupRef) !== res) {
+        ${registry}.register(cleanupRef, res);
         testoiseRegistered.set(cleanupRef, res);
     }`,
-		],
-		[
-			"if ($7ac82d1fee77eb8a$var$registry) $7ac82d1fee77eb8a$var$registry.unregister(cleanupRef);",
-			`if ($7ac82d1fee77eb8a$var$registry) $7ac82d1fee77eb8a$var$registry.unregister(cleanupRef);
+			],
+			[
+				`if (${registry}) ${registry}.unregister(cleanupRef);`,
+				`if (${registry}) ${registry}.unregister(cleanupRef);
             testoiseRegistered.delete(cleanupRef);`,
-		],
+			],
+		)
 	);
+};
 
 // TanStack Hotkeys asks which platform this is for every definition on every commit: `navigator` is read once instead of three
 // times, and the same two strings are not put into small letters again.
@@ -167,6 +171,17 @@ export const EDITS_HOTKEYS_ROUTES: [
 			bound(
 				"function $7ac82d1fee77eb8a$export$f680877a34711e37(",
 				"1458a824edd5ade4",
+				ids,
+			),
+		],
+	],
+	[
+		"ids",
+		/\/react-aria\/dist\/private\/utils\/useId\.mjs$/,
+		[
+			bound(
+				"function $390e54f620492c70$export$f680877a34711e37(",
+				"e64955df98192e6b",
 				ids,
 			),
 		],

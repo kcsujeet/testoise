@@ -4,7 +4,7 @@ import Module from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
-import { edit, restartable } from "../dom/edits.js";
+import { edit, editable, restartable } from "../dom/edits.js";
 import { jsdomVersion, lendHttp, ownPerf, PageFile } from "../host.js";
 
 // Not `new URL(…, import.meta.url)`: Vite takes that for a picture or a style sheet and rewrites it.
@@ -75,7 +75,10 @@ const editPackages = (speedEdits: boolean) => {
 						}
 					: loaded;
 			}
-			if (!/^file:.*\/(react|react-dom|scheduler|@emotion)\//.test(url))
+			if (
+				!/^file:.*\/(react|react-dom|scheduler|@emotion)\//.test(url) &&
+				!(speedEdits && url.startsWith("file:") && editable(url))
+			)
 				return loaded;
 			const from = fileURLToPath(url),
 				before = (loaded.source ?? fs.readFileSync(from)).toString();

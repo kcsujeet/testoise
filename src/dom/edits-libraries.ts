@@ -93,15 +93,17 @@ const states = (body: string) =>
 			`const stableKeyMap = cachedKeyMap !== keyMap && (sameParserText(cachedKeyMap, keyMap) || ${text})${every} ? cachedKeyMap : keyMap;`,
 	) + SAME_PARSERS;
 
+// react-aria's names differ between its two builds, CommonJS and ES modules: the first line is kept as it is.
+const firstLine = (body: string) => body.slice(0, body.indexOf("\n"));
 // `window.navigator` is read once where it was read three times.
-const AGENT = `function $d0b4a781cf26e80b$var$testUserAgent(re) {
+const agent = (body: string) => `${firstLine(body)}
     if (typeof window === 'undefined') return false;
     const navigator = window.navigator;
     if (navigator == null) return false;
     let brands = navigator['userAgentData']?.brands;
     return Array.isArray(brands) && brands.some((brand)=>re.test(brand.brand)) || re.test(navigator.userAgent);
 }`;
-const PLATFORM = `function $d0b4a781cf26e80b$var$testPlatform(re) {
+const platform = (body: string) => `${firstLine(body)}
     if (typeof window === 'undefined') return false;
     const navigator = window.navigator;
     return navigator != null ? re.test(navigator['userAgentData']?.platform || navigator.platform) : false;
@@ -120,7 +122,7 @@ export const EDITS_LIBRARIES: [
 ][] = [
 	[
 		"query keys",
-		/@tanstack\/query-core\/build\/(modern|legacy)\/utils\.cjs$/,
+		/@tanstack\/query-core\/build\/(modern|legacy)\/utils\.c?js$/,
 		[bound("function hashKey(queryKey) {", "184a28443d17cad6", () => HASH)],
 	],
 	[
@@ -135,22 +137,38 @@ export const EDITS_LIBRARIES: [
 			bound(
 				"function $d0b4a781cf26e80b$var$testUserAgent(re) {",
 				"9181ac33846ea929",
-				() => AGENT,
+				agent,
 			),
 			bound(
 				"function $d0b4a781cf26e80b$var$testPlatform(re) {",
 				"c1a5d018d002e4b2",
-				() => PLATFORM,
+				platform,
+			),
+		],
+	],
+	[
+		"platform",
+		/\/react-aria\/dist\/private\/utils\/platform\.mjs$/,
+		[
+			bound(
+				"function $2add3ce32c6007eb$var$testUserAgent(re) {",
+				"e7fd6fa9e659b533",
+				agent,
+			),
+			bound(
+				"function $2add3ce32c6007eb$var$testPlatform(re) {",
+				"b93881b4d7b4345e",
+				platform,
 			),
 		],
 	],
 	[
 		"events",
-		/@testing-library\/user-event\/dist\/cjs\/event\/createEvent\.js$/,
+		/@testing-library\/user-event\/dist\/(cjs|esm)\/event\/createEvent\.js$/,
 		[
 			bound(
 				"function createEvent(type, target, init) {",
-				"004f62849bea82de",
+				"004f62849bea82de 29bc393f3f91e571",
 				create,
 			),
 		],

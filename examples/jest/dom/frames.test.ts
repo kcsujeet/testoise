@@ -21,6 +21,15 @@ it("runs zero timers that ask for more before a frame", async () => {
 	expect(order).toEqual(["first", "second", "frame"]);
 });
 
+it("draws a frame inside a long row of zero timers, as a click by user-event is", async () => {
+	let drawn = false;
+	requestAnimationFrame(() => {
+		drawn = true;
+	});
+	for (let i = 0; i < 5; i++) await new Promise((done) => setTimeout(done, 0));
+	expect(drawn).toBe(true);
+});
+
 it("counts two frames as two frames", async () => {
 	const order: string[] = [];
 	setTimeout(() => order.push("33 ms"), 33);
