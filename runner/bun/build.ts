@@ -286,40 +286,70 @@ const lookups = (src: string, path: string) => {
 	);
 };
 
-// A package that requires a file it names as it runs (moment its locales, through another name for `require`): the
-// bundle holds no such file, so each one in the folder named is written in, to be loaded when it is asked for.
+// A file asked for by a name made as the program runs: the bundle holds no such file. For `require` (moment its locales)
+// each one that the fixed part of the name allows is written in, to be loaded when it is asked for: it requires the
+// package back, which has to be the same one. An `import()` of a package's file (Prism its grammars) is left to Bun,
+// told where the folder is: it takes as long as under `bun test`. (A relative `import()` of a template the bundler sees to.)
+const NAMED =
+	/(?<![\w$.])([\w$]+)\(\s*(?:(["'])([^"'\n]*\/[^"'\n]*)\2\s*\+\s*([\w$.]+)(?:\s*\+\s*(["'])([^"'\n]*)\5)?|`([^`$\\\n]*\/[^`$\\\n]*)\$\{\s*([\w$.]+)\s*\}([^`$\\\n/]*)`)\s*\)/g;
+// (Where `pkg/some/start-` says to look: the package's own folder, and what follows of the name.)
+const packageFolder = (fixed: string, path: string) => {
+	const parts = fixed.split("/"),
+		pkg = parts.splice(0, fixed.startsWith("@") ? 2 : 1).join("/");
+	try {
+		const home = dirname(Bun.resolveSync(`${pkg}/package.json`, dirname(path)));
+		return `${home}/${parts.join("/")}`;
+	} catch {
+		return null;
+	}
+};
 const folders = (src: string, path: string) => {
-	const names = [
-		"require",
-		...[...src.matchAll(/([\w$]+)\s*=\s*require\s*;/g)].map((m) => m[1]!),
-	];
-	const tables: string[] = [];
-	const out = src.replace(
-		/(?<![\w$.])([\w$]+)\(\s*(["'])(\.\.?\/(?:[\w@-][\w.@-]*\/)*)\2\s*\+\s*([\w$]+)\s*\)/g,
-		(all, call: string, _q, folder: string, name: string) => {
-			if (!names.includes(call)) return all;
-			let files: string[];
-			try {
-				files = readdirSync(resolve(dirname(path), folder));
-			} catch {
-				return all;
-			}
-			const entries = files.flatMap((f) => {
-				const stem = f.match(/^(.+)(?<!\.d)\.(c?js|json)$/)?.[1];
-				return stem
-					? [stem, f].map(
-							(k) =>
-								`${JSON.stringify(folder + k)}:()=>require(${JSON.stringify(folder + f)})`,
-						)
-					: [];
-			});
-			const table = `__testoiseFolder${tables.length}`,
-				asked = `${JSON.stringify(folder)}+${name}`;
-			tables.push(`var ${table}={__proto__:null,${entries.join(",")}};`);
-			return `(${table}[${asked}]?${table}[${asked}]():${call}(${asked}))`;
-		},
+	const aliases = [...src.matchAll(/([\w$]+)\s*=\s*require\s*;/g)].map(
+		(m) => m[1]!,
 	);
-	return tables.length ? `${out}\n${tables.join("\n")}\n` : src;
+	const tables: string[] = [];
+	const out = src.replace(NAMED, (all, call: string, ...m: string[]) => {
+		const fixed = m[1] ?? m[5]!,
+			name = m[2] ?? m[6]!,
+			end = m[4] ?? m[7] ?? "",
+			relative = fixed.startsWith("."),
+			sees = relative && m[1] === undefined;
+		if (call === "import" ? sees : call !== "require" && !aliases.includes(call))
+			return all;
+		if (call === "import" && !relative) {
+			const at = packageFolder(fixed, path);
+			return at
+				? `import(${JSON.stringify(at)}+${name}${end ? `+${JSON.stringify(end)}` : ""})`
+				: all;
+		}
+		const folder = fixed.slice(0, fixed.lastIndexOf("/") + 1),
+			start = fixed.slice(folder.length);
+		// (Never all that lies beside a file.)
+		if (!start && /^(\.\.?\/)+$/.test(folder)) return all;
+		const dir = relative
+			? resolve(dirname(path), folder)
+			: packageFolder(folder, path);
+		let files: string[];
+		try {
+			files = readdirSync(dir!);
+		} catch {
+			return all;
+		}
+		const entries = files.flatMap((f) => {
+			const stem = f.match(/^(.+)(?<!\.d)\.([cm]?js|json)$/)?.[1];
+			if (!stem || !f.startsWith(start) || !f.endsWith(end)) return [];
+			const to = JSON.stringify(relative ? folder + f : join(dir!, f));
+			return (end || !stem.startsWith(start) ? [f] : [f, stem]).map(
+				(k) => `${JSON.stringify(folder + k)}:()=>require(${to})`,
+			);
+		});
+		if (!entries.length || entries.length > 1000) return all;
+		const table = `__testoiseFolder${tables.length}`,
+			spec = `${JSON.stringify(fixed)}+${name}${end ? `+${JSON.stringify(end)}` : ""}`;
+		tables.push(`var ${table}={__proto__:null,${entries.join(",")}};`);
+		return `(${table}[${spec}]?${table}[${spec}]():${call}(${spec}))`;
+	});
+	return tables.length ? `${out}\n${tables.join("\n")}\n` : out;
 };
 
 // Where a module says it is, it has to say so in the bundle too.
@@ -738,7 +768,8 @@ export const build = async (
 									path.includes("/__mocks__/"))
 							)
 								src = '"use no memo";' + src;
-							if (own.has(path)) src = folders(lookups(src, path), path);
+							if (own.has(path)) src = lookups(src, path);
+							if (/\b(require|import)\b/.test(src)) src = folders(src, path);
 							src = src.replace(
 								/(\bfrom\s*|\brequire\(\s*|\bimport\(\s*|\bimport\s+)(["'])(bun:test|@jest\/globals|vitest)\2/g,
 								(_, a) => a + JSON.stringify(here + "/rt/bun-test.ts"),

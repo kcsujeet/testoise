@@ -10,10 +10,16 @@ E
 echo "require('..').add('a', 'first'); module.exports = 1" > node_modules/words/of/a.js
 echo "require('..').add('b', 'second'); module.exports = 2" > node_modules/words/of/b.js
 mkdir more; echo "module.exports = 3" > more/c.js
+echo "module.exports = 4" > node_modules/words/of/x-d.min.js
+cat > load.ts <<'E'
+export const grammar = async (n: string) => (await import(`words/of/x-${n}.min.js`)).default
+E
 cat > a.test.ts <<'E'
 import {test, expect} from 'bun:test'
+import {grammar} from './load'
 import {load, plain} from 'words'
 const own = (n: string) => require('./more/' + n)
 test('loaded', () => expect([load('a'), plain('b'), load('b'), own('c')]).toEqual(['first', 2, 'second', 3]))
+test('a template under a package', async () => expect(await grammar('d')).toBe(4))
 test('none', () => expect(() => load('z')).toThrow())
 E
