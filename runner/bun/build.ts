@@ -167,7 +167,8 @@ const MOCKS =
 	/(?<![\w$]|(?<!\.\.)\.)(?:jest|mock|vi)\.(mock|module|doMock)\(\s*(["'])([^"'\n]+)\2/g;
 // A mock has to be in place before the modules it is for are loaded: as Jest's transform does, a file's `jest.mock` calls
 // are moved above its imports, and those become `await import` calls where they stand, so that they run after the mocks.
-const mocksFirst = (src: string): string => {
+// Not those in `live`: a name taken from an `await import` is a copy, and a later `spyOn` would not be seen through it.
+const mocksFirst = (src: string, live: Set<string>): string => {
 	// (Bun's own `mock.module` stays where it is, as under `bun test`.)
 	const calls = [
 		...src.matchAll(/^(?:jest|vi)\.(?:mock|unmock|dontMock)\(/gm),
@@ -195,7 +196,8 @@ const mocksFirst = (src: string): string => {
 		(all, what: string | undefined, _q, spec: string, at: number) => {
 			if (
 				/^(bun:test|@jest\/globals|vitest)$/.test(spec) ||
-				spec === here + "/rt/bun-test.ts"
+				spec === here + "/rt/bun-test.ts" ||
+				live.has(spec)
 			)
 				return all;
 			const get = `await import(${JSON.stringify(spec)})`,
@@ -715,7 +717,10 @@ export const build = async (
 									JSON.stringify(
 										Bun.resolveSync(spec, dirname(path)) + "?real",
 									);
-								src = mocksFirst(src)
+								src = mocksFirst(
+									src,
+									new Set([...(spied.get(path)?.values() ?? [])].map((s) => s[1])),
+								)
 									// `jest.mock(x)` without a factory: the file in `__mocks__`, or an automatic mock.
 									.replace(
 										/(?<![\w$]|(?<!\.\.)\.)(?:jest|vi)\.mock\(\s*(["'])([^"'\n]+)\1\s*,?\s*\)/g,
