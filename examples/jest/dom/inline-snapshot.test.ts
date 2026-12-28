@@ -15,8 +15,7 @@ it("writes a new inline snapshot", () => {
 	);
 	writeFileSync(
 		join(folder, "jest.config.mjs"),
-		`import { withTestoiseDom } from "../../../../../dist/jest/config.js";
-export default withTestoiseDom({ prettierPath: "<rootDir>/../prettier.cjs", transform: {} });`,
+		`export default { testEnvironment: "<rootDir>/../../../../../dist/jest/environment.cjs", prettierPath: "<rootDir>/../prettier.cjs", transform: {} };`,
 	);
 	execFileSync(
 		"node",

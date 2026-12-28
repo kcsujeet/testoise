@@ -6,10 +6,10 @@ import vm from "node:vm";
 import { jsdomVersion, lendHttp, lent, ownPerf, PageFile } from "../host.js";
 import {
 	installCommonGlobals,
+	jestRuntime,
 	LegacyFakeTimers,
 	ModernFakeTimers,
 	ModuleMocker,
-	translated,
 } from "./project-jest.js";
 
 const file = path.join(__dirname, "../dom/page.js"),
@@ -347,70 +347,14 @@ class PageEnvironment {
 	}
 }
 
-// A project may have an environment of its own that builds on Jest's jsdom one, for example to report its tests.
-// It is loaded as it is, and gets our page where it asks for jsdom.
-const JSDOM_ENVIRONMENTS =
-	/^(@jest\/environment-jsdom-abstract|jest-environment-jsdom)$/;
-const loaded = new Map(),
-	built = path.dirname(__dirname) + path.sep;
-const projectEnvironment = (name: string, config: any) => {
-	const { rootDir } = config;
-	const file = createRequire(path.join(rootDir, "testoise.js")).resolve(
-		name.replace("<rootDir>", rootDir),
-	);
-	if (loaded.has(file)) return loaded.get(file);
-	const inner = Module as any,
-		load = inner._load,
-		// Another environment of the project may use the same files with the real jsdom: each gets its own copy.
-		mine = () =>
-			Object.keys(require.cache).filter(
-				(f) => !/[\\/]node_modules[\\/]/.test(f) && !f.startsWith(built),
-			),
-		before = Object.fromEntries(mine().map((f) => [f, require.cache[f]]));
-	for (const f in before) delete require.cache[f];
-	inner._load = function (this: any, request: string, ...rest: any[]) {
-		if (JSDOM_ENVIRONMENTS.test(request))
-			return {
-				__esModule: true,
-				default: PageEnvironment,
-				TestEnvironment: PageEnvironment,
-			};
-		// Handed on to the environment above, which has no use for it. The real one loads only if somebody looks inside.
-		if (request === "jsdom")
-			return new Proxy(
-				{},
-				{ get: (_: any, key) => load.call(this, request, ...rest)[key] },
-			);
-		return load.call(this, request, ...rest);
-	};
-	let its: any;
-	try {
-		its = translated(config, () => require(file));
-	} finally {
-		inner._load = load;
-		for (const f of mine()) delete require.cache[f];
-		Object.assign(require.cache, before);
-	}
-	its = its.default ?? its.TestEnvironment ?? its;
-	if (!(its.prototype instanceof PageEnvironment))
-		process.stderr.write(
-			`testoise: ${name} does not build on Jest's jsdom environment, so its tests run without testoise's page.\n`,
-		);
-	loaded.set(file, its);
-	return its;
-};
+/**
+ * The Jest environment with testoise's DOM: `testEnvironment: "@ilamy/testoise/jest/dom"`.
+ * An environment of your own can extend it.
+ */
+export { PageEnvironment as default, PageEnvironment as TestEnvironment };
 
-/** For an environment of your own: extend this one instead of Jest's jsdom one. */
-export { PageEnvironment as TestEnvironment };
-
-export default function Environment(config: any, context: any) {
-	const { testEnvironmentOptions: o = {} } = config.projectConfig;
-	const its = o.projectEnvironment
-		? projectEnvironment(o.projectEnvironment, config.projectConfig)
-		: PageEnvironment;
-	const env: any = new its(config, context);
-	if (!(env instanceof PageEnvironment)) return env;
-	// Its own listener may not pass events on, so the page hears of them here.
+// An environment that extends ours may listen to Jest's events itself and not pass them on, so the page hears of them here.
+const listen = (env: any) => {
 	const theirs = env.handleTestEvent?.bind(env);
 	env.handleTestEvent = (event: any, state: any) => {
 		const ours = env.pageEvent(event),
@@ -418,5 +362,23 @@ export default function Environment(config: any, context: any) {
 		// A test may have put something else in the place of Promise.
 		return ours?.then ? ours.then(() => rest) : rest;
 	};
-	return env;
+};
+// Jest loads its runtime right after the environment. On our page it gets the one that keeps packages loaded; an
+// environment of another kind in the same worker gets Jest's own.
+{
+	const ours = createRequire(__filename)("./runtime.cjs").default,
+		theirs = jestRuntime.exports.default;
+	if (!theirs.__testoise) {
+		const either: any = new Proxy(theirs, {
+			get: (of, key, by) =>
+				key === "__testoise" ? true : Reflect.get(of, key, by),
+			construct(of, args, by) {
+				const page = args[1] instanceof PageEnvironment,
+					its = page ? ours : of;
+				if (page) listen(args[1]);
+				return Reflect.construct(its, args, by === either ? its : by);
+			},
+		});
+		jestRuntime.exports = { __esModule: true, default: either };
+	}
 }

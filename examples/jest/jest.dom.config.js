@@ -1,9 +1,17 @@
 // The same examples on testoise's own page instead of jsdom, then once more with every shortcut switched off.
-import { withTestoiseDom } from "../../dist/jest/config.js";
 import config from "./jest.config.js";
+
+const testEnvironment = "<rootDir>/../../dist/jest/environment.cjs";
+
+const page = {
+	...config,
+	testEnvironment,
+	testPathIgnorePatterns: ["/node_modules/", "own-environment"],
+};
 
 const off = {
 	...config,
+	testEnvironment,
 	testEnvironmentOptions: {
 		...config.testEnvironmentOptions,
 		speedEdits: false,
@@ -12,9 +20,4 @@ const off = {
 	},
 };
 
-const page = {
-	...config,
-	testPathIgnorePatterns: ["/node_modules/", "own-environment"],
-};
-
-export default { projects: [withTestoiseDom(page), withTestoiseDom(off)] };
+export default { projects: [page, off] };

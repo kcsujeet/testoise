@@ -12,7 +12,7 @@
 			"!!**/node_modules",
 			"!!**/*.lock",
 			"!!**/*.log",
-			"!!**/*-lock.json",
+			"!!**/*-lock.json"
 		]
 	},
 	"formatter": {

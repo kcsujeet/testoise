@@ -1,9 +1,10 @@
 // The page's tests (shared with Jest) and these examples on testoise's own page, then with every shortcut switched off.
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
-import { withTestoiseDom } from "../dist/vitest/config.js";
+import { type DomOptions, testoiseDom } from "../dist/vitest/plugin.js";
 
-const page = (name: string, exclude: string[] = []) => ({
+const page = (name: string, exclude: string[] = [], options?: DomOptions) => ({
+	plugins: [testoiseDom(options)],
 	resolve: {
 		alias: {
 			"@jest/globals": fileURLToPath(
@@ -29,8 +30,8 @@ const page = (name: string, exclude: string[] = []) => ({
 export default defineConfig({
 	test: {
 		projects: [
-			withTestoiseDom(page("page")),
-			withTestoiseDom(page("page, no shortcuts", ["**/short-waits*"]), {
+			page("page"),
+			page("page, no shortcuts", ["**/short-waits*"], {
 				speedEdits: false,
 				keepPackages: false,
 				realTime: true,

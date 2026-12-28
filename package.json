@@ -71,20 +71,16 @@
 			"import": "./dist/jsdom.js",
 			"require": "./dist/jsdom.cjs"
 		},
-		"./jest/config": {
-			"types": "./dist/jest/config.d.ts",
-			"default": "./dist/jest/config.js"
+		"./jest/dom": "./dist/jest/environment.cjs",
+		"./vitest/dom": {
+			"types": "./dist/vitest/plugin.d.ts",
+			"default": "./dist/vitest/plugin.js"
 		},
-		"./jest/environment": "./dist/jest/environment.cjs",
-		"./vitest/config": {
-			"types": "./dist/vitest/config.d.ts",
-			"default": "./dist/vitest/config.js"
-		},
-		"./bun/start": {
+		"./bun/dom/start": {
 			"types": "./dist/bun/start.d.ts",
 			"import": "./dist/bun/start.js"
 		},
-		"./bun/config": {
+		"./bun/dom": {
 			"types": "./dist/bun/config.d.ts",
 			"import": "./dist/bun/config.js"
 		}
