@@ -1,4 +1,4 @@
-// A run that is called off. Both launchers (core/cli.ts, vitest/cli.ts) import this first.
+// A run that is called off. The launcher (bun/cli.ts) imports this first.
 import { readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 
 // The first launcher of a run: the ones it starts inherit this, and so do the programs, which end by themselves once it is gone

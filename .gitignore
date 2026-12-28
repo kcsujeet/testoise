@@ -11,5 +11,3 @@ coverage/
 # Compiled on the machine that runs it (runner/native.ts)
 runner/core/*.dylib*
 runner/core/*.so*
-runner/tests/**/work/
-runner/tests/**/.work/

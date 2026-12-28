@@ -1,4 +1,4 @@
-// The runner's way in and the Bun flavour, on projects of a few lines: `bun test ./runner/tests/entry.test.ts`.
+// The runner's way in, on projects of a few lines: `bun test ./runner/tests/entry.test.ts`.
 import { afterAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import {
 	chmodSync,
@@ -15,8 +15,6 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { claim, lock, runDir } from "../core/cache";
-import { jestFlags } from "../core/flags";
-import { fromJest } from "../core/from-jest";
 
 setDefaultTimeout(60000);
 const runner = resolve(import.meta.dir, "..");
@@ -43,7 +41,7 @@ const env = () => {
 	return e;
 };
 const start = (cwd: string, ...args: string[]) =>
-	Bun.spawn([process.execPath, `${runner}/testoise.ts`, "bun", ...args], {
+	Bun.spawn([process.execPath, `${runner}/testoise.ts`, ...args], {
 		cwd,
 		env: env(),
 		stdout: "pipe",
@@ -136,12 +134,18 @@ test("the second run waits for the lock, and says so", async () => {
 	expect(r.code).toBe(0);
 });
 
-test("--dom is refused in a Bun project", async () => {
-	for (const args of [["--dom", "jsdom"], ["--dom=jsdom"]]) {
-		const r = await run(project({}), ...args);
-		expect(r.said).toContain("bunfig.toml");
-		expect(r.code).toBe(2);
-	}
+test("settings of another runner are said not to be read, unless there is a bunfig.toml", async () => {
+	const files = {
+		"vitest.config.ts": "",
+		"a.test.ts": 'import { test } from "bun:test";\ntest("a", () => {});\n',
+	};
+	const said = "vitest.config.ts is not read";
+	const one = await run(project(files));
+	expect(one.said).toContain(said);
+	expect(one.code).toBe(0);
+	const two = await run(project({ ...files, "bunfig.toml": "[test]\n" }));
+	expect(two.said).not.toContain(said);
+	expect(two.code).toBe(0);
 });
 
 test("a filter that is also a flag's value is taken out by its place", async () => {
@@ -246,22 +250,4 @@ test("a folder of somebody's own is no cache; a run's folder goes", () => {
 	expect(claim(cache, true)).toBe(true);
 	expect(claim(cache, true)).toBe(true);
 	expect(existsSync(runDir(cache))).toBe(true);
-});
-
-test("Jest's flags: arrays take every word, -t takes all that follows", () => {
-	const r = jestFlags(["--reporters", "a", "b", "--ci", "-tfoo=bar"]);
-	expect(r.jest.reporters).toEqual(["a", "b"]);
-	expect(r.jest.testNamePattern).toBe("foo=bar");
-	expect(r.paths).toEqual([]);
-});
-
-test("a file Jest fails with every test passed is failed", () => {
-	const file = {
-		name: "a",
-		status: "failed",
-		message: "afterAll threw",
-		assertionResults: [{ fullName: "t", title: "t", status: "passed" }],
-	};
-	expect(fromJest(file).error).toBe("afterAll threw");
-	expect(fromJest({ ...file, status: "passed" }).error).toBeNull();
 });

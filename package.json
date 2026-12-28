@@ -1,7 +1,7 @@
 {
 	"name": "@ilamy/testoise",
 	"version": "0.2.0",
-	"description": "A fast test runner for Jest, Vitest and bun test projects, a fast stand-in for jsdom, and type-safe lazy test variables inspired by RSpec.",
+	"description": "The fastest way to run `bun test` tests, a fast stand-in for jsdom in Bun, Jest and Vitest, and type-safe lazy test variables inspired by RSpec.",
 	"scripts": {
 		"test": "bun run test:core && bun run test:bun && bun run test:vitest && bun run test:jest && bun run test:node",
 		"test:core": "bun test ./tests/",
@@ -9,7 +9,7 @@
 		"test:vitest": "cd examples/vitest && bun run test && cd .. && vitest run --root . -c vitest.dom.config.ts",
 		"test:jest": "cd examples/jest && bun run test",
 		"test:node": "node --import tsx --import ./examples/node/setup-env.ts --test examples/node/*.test.{ts,tsx}",
-		"test:runner": "cd runner/tests && bash bun/run.sh && bun jest/run.ts && cd vitest && bun install && node run.mjs",
+		"test:runner": "bun test ./runner/tests/ && bash runner/tests/bun/run.sh",
 		"build": "rm -rf dist && tsup",
 		"lint": "biome lint .",
 		"format": "biome format --write .",

@@ -13,7 +13,6 @@
 			"!!**/*.lock",
 			"!!**/*.log",
 			"!!**/*-lock.json",
-			"!!runner/tests/vitest/projects"
 		]
 	},
 	"formatter": {

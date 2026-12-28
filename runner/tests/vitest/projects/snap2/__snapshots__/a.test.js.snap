@@ -1,5 +1,0 @@
-// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
-
-exports[`in the file 1`] = `"kept"`;
-
-exports[`no such test 1`] = `"left over"`;
