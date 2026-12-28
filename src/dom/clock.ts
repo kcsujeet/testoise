@@ -323,9 +323,9 @@ const start = () => {
 
 		g.setTimeout = Object.assign((f: any, ms?: any, ...a: any[]) => {
 			if (typeof f !== "function" || g.__fakeClock) return st(f, ms, ...a);
-			if (ms >= 2 ** 31) ms |= 0;
-			if (ms > 1)
-				return ms < 2 ** 31 ? new Late(f, +ms, a, false) : st(f, ms, ...a);
+			// As a browser takes it: a whole number, the fraction cut off (33.34 ms is over before two frames are).
+			ms = ms >= 2 ** 31 ? ms | 0 : Math.trunc(ms);
+			if (ms > 1) return new Late(f, ms, a, false);
 			const h = new Soon(f, a);
 			q.push(h);
 			if (!pumping) {
@@ -338,7 +338,7 @@ const start = () => {
 			(f: any, ms?: any, ...a: any[]) =>
 				typeof f !== "function" || g.__fakeClock
 					? iv(f, ms, ...a)
-					: new Late(f, Math.max(1, +ms || 1), a, true),
+					: new Late(f, Math.max(1, Math.trunc(ms) || 1), a, true),
 			iv,
 		);
 		g.__pageTimeout = g.setTimeout;

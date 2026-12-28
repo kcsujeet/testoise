@@ -770,8 +770,16 @@ let shown = -1e9,
 	painting = false,
 	frameId = 0,
 	asked = new Map<number, any>();
-const later = (f: any, ms: number) =>
-	((globalThis as any).__pageTimeout ?? setTimeout)(f, ms);
+// One wait for the next frame at a time: what was asked for and then cancelled leaves its wait behind, and that one
+// must not draw what is asked for later.
+let waiting = 0;
+const later = (f: () => void, ms: number) => {
+	const mine = ++waiting;
+	((globalThis as any).__pageTimeout ?? setTimeout)(
+		() => mine === waiting && f(),
+		ms,
+	);
+};
 // Frames are the screen's: they are timed on the page's own clock, as jsdom times them on Node's. A test's fake timers
 // put their own `performance.now` in place, which starts near zero: a frame asked for before them would be seconds away.
 const time = (): number => (globalThis as any).__now?.() ?? performance.now();

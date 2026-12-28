@@ -64,6 +64,30 @@ it("draws a frame whose time has come before a timer set after that", async () =
 	expect(order).toEqual(["frame", "timer"]);
 });
 
+it("does not draw a frame early on what cancelled ones left behind", async () => {
+	for (let i = 0; i < 3; i++)
+		cancelAnimationFrame(requestAnimationFrame(() => {}));
+	const order: string[] = [];
+	const timer = new Promise((done) => setTimeout(done, 0)).then(() =>
+		order.push("timer"),
+	);
+	const drawn = frame().then(() => order.push("frame"));
+	await Promise.all([timer, drawn]);
+	expect(order).toEqual(["timer", "frame"]);
+});
+
+it("cuts the fraction off a timer's wait, as a browser does", async () => {
+	const order: string[] = [];
+	setTimeout(() => order.push("20.9 ms"), 20.9);
+	await new Promise<void>((done) =>
+		setTimeout(() => {
+			order.push("20 ms");
+			done();
+		}, 20),
+	);
+	expect(order).toEqual(["20.9 ms", "20 ms"]);
+});
+
 it("counts two frames as two frames", async () => {
 	const order: string[] = [];
 	setTimeout(() => order.push("33 ms"), 33);
