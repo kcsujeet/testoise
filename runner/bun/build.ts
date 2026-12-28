@@ -787,8 +787,9 @@ export const startTestoiseDom = (options) => start({ ...options, speedEdits: fal
 						({ path }: any) => {
 							if (
 								path.includes("/node_modules/") ||
-								path.startsWith(here) ||
-								path.startsWith(testoise)
+								// (With the separator: a project's folder may start with testoise's name.)
+								path.startsWith(here + "/") ||
+								path.startsWith(testoise + "/")
 							)
 								return;
 							let src = readFileSync(path, "utf8");
