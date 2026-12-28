@@ -1,0 +1,5 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`gone test 1`] = `"old"`;
+
+exports[`outdated 1`] = `"before"`;

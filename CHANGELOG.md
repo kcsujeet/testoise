@@ -2,6 +2,23 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+### Added
+- A test runner of its own: `testoise` runs the tests of a Jest, Vitest or `bun test` project, compiled ahead of time by Bun, with a clean state for every test file. It needs Bun 1.5 on macOS (Apple chips) or Linux.
+- `withTestoiseDom` from `@ilamy/testoise/jest/config`: runs a project's Jest tests on testoise's own DOM instead of jsdom. Switches: `speedEdits`, `keepPackages` and `realTime`.
+- The same for Vitest: `withTestoiseDom` from `@ilamy/testoise/vitest/config`.
+- The same for `bun test`: `@ilamy/testoise/bun/config` as a preload, or `startTestoiseDom` from `@ilamy/testoise/bun/start`.
+- Lazy variables have a path of their own: `@ilamy/testoise/<runner>/lazy-vars`. The old paths (`@ilamy/testoise/<runner>`) still work.
+- `TestEnvironment` from `@ilamy/testoise/jest/environment`, for a Jest environment of your own that builds on testoise.
+
+### Changed
+- In Jest, a package that a test file gives a setting (`notifyManager.setScheduler(...)`) is loaded again for the next file.
+- The README leads with the runner and the DOM, with timings for each.
+
+### Fixed
+- `def` works in Vitest 4.1, which refused how testoise asked for the current suite.
+- `@ilamy/testoise/node` was listed but missing from the package.
+
 ## [0.1.0] - 2026-03-18
 ### Added
 - Improved project description in README and package.json.

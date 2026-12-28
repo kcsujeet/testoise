@@ -6,7 +6,15 @@
 		"useIgnoreFile": false
 	},
 	"files": {
-		"includes": ["**", "!!**/dist", "!!**/node_modules", "!!**/*.lock", "!!**/*.log", "!!**/*-lock.json"]
+		"includes": [
+			"**",
+			"!!**/dist",
+			"!!**/node_modules",
+			"!!**/*.lock",
+			"!!**/*.log",
+			"!!**/*-lock.json",
+			"!!runner/tests/vitest/projects"
+		]
 	},
 	"formatter": {
 		"enabled": true,
@@ -30,5 +38,65 @@
 				"organizeImports": "on"
 			}
 		}
-	}
+	},
+	"overrides": [
+		{
+			"includes": [
+				"src/dom/**",
+				"src/jest/**",
+				"src/vitest/**",
+				"src/bun/**",
+				"src/host.ts"
+			],
+			"linter": {
+				"rules": {
+					"suspicious": {
+						"noAssignInExpressions": "off",
+						"noControlCharactersInRegex": "off"
+					},
+					"correctness": {
+						"noConstructorReturn": "off"
+					}
+				}
+			}
+		},
+		{
+			"includes": ["runner/**"],
+			"linter": {
+				"rules": {
+					"style": {
+						"useTemplate": "off",
+						"noNonNullAssertion": "off",
+						"useNodejsImportProtocol": "off"
+					},
+					"suspicious": {
+						"noExplicitAny": "off",
+						"noAssignInExpressions": "off",
+						"noControlCharactersInRegex": "off",
+						"noImplicitAnyLet": "off",
+						"useIterableCallbackReturn": "off",
+						"noGlobalIsNan": "off",
+						"noGlobalIsFinite": "off",
+						"noPrototypeBuiltins": "off",
+						"noShadowRestrictedNames": "off",
+						"noTsIgnore": "off",
+						"noCatchAssign": "off"
+					},
+					"complexity": {
+						"noCommaOperator": "off",
+						"noAdjacentSpacesInRegex": "off"
+					},
+					"correctness": {
+						"noUnusedFunctionParameters": "off",
+						"useHookAtTopLevel": "off",
+						"noEmptyCharacterClassInRegex": "off",
+						"noSelfAssign": "off"
+					},
+					"security": {
+						"noGlobalEval": "off"
+					}
+				}
+			}
+		}
+	]
 }

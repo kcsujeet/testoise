@@ -1,0 +1,394 @@
+// One test file: load it (which declares its tests), then run them. The parent loads the preloads; each copy takes files.
+
+import { dlopen } from "bun:ffi";
+import {
+	closeSync,
+	openSync,
+	readFileSync,
+	writeFileSync,
+	writeSync,
+} from "node:fs";
+import {
+	type Block,
+	type Case,
+	counted,
+	type Fn,
+	type Hook,
+	real,
+	state,
+	vitestMatchers,
+} from "./bun-test";
+import { errorText, ms } from "./print";
+import { snapshots } from "./snapshot";
+
+const zygote = require("../../core/zygote.cjs");
+const realSet = real.setTimeout,
+	realClear = real.clearTimeout,
+	nano = Bun.nanoseconds,
+	now = () => nano() / 1e6;
+
+let loose: ((e: any) => void) | null = null;
+const strays: any[] = [];
+const stray = (e: any) => (loose ? loose(e) : strays.push(e));
+let between: (e: any) => void = () => {};
+
+class TimedOut {
+	constructor(public ms: number) {}
+}
+// Errors nobody caught: all of one turn are the running test's, which fails once with them all.
+class Thrown {
+	constructor(public all: any[]) {}
+}
+// (As `bun test` does: what a test that returns at once left to run at once, a rejection nobody caught among it, is
+// still its own. An async one has waited already, and one more turn would run work `bun test` leaves alone.)
+const realImmediate = real.setImmediate;
+const call = (fn: Fn, ms: number, turn = false) =>
+	new Promise<void>((ok, no) => {
+		let settled = false,
+			thrown: Thrown | null = null;
+		const timer =
+			ms && ms !== Infinity ? realSet(() => end(new TimedOut(ms)), ms) : 0;
+		// (What the test itself throws after an error nobody caught has failed it is one more such error.)
+		const end = (e?: any) => {
+			if (settled) {
+				if (
+					thrown &&
+					e !== undefined &&
+					e !== thrown &&
+					!(e instanceof TimedOut)
+				)
+					between(e);
+				return;
+			}
+			settled = true;
+			loose = null;
+			if (timer) realClear(timer as any);
+			e ??= thrown ?? undefined;
+			e === undefined ? ok() : no(e);
+		};
+		loose = (e: any) => {
+			if (thrown) return void thrown.all.push(e);
+			thrown = new Thrown([e]);
+			realImmediate(() => end(thrown));
+		};
+		try {
+			if (fn.length >= 1 && !state.vitest) {
+				const r = fn((e?: any) => end(e ? e : undefined));
+				if (r?.then) r.then(undefined, end);
+			} else {
+				// (A test that is over before the loop has turned once is as one that returns at once: what it left unhandled is
+				// still its own. One that has waited for more than that gets no further turn, as in `bun test`.)
+				const own = turn && !state.vitest;
+				let waited = false;
+				if (own)
+					realImmediate(() => {
+						waited = true;
+					});
+				const r = state.vitest ? fn(context()) : fn();
+				const over = () =>
+					own && !waited ? realImmediate(() => end()) : end();
+				if (r?.then) r.then(over, (e: any) => end(e ?? new Error("rejected")));
+				else over();
+			}
+		} catch (e: any) {
+			e ??= new Error("thrown");
+			// (A test that throws at once also waits its one turn: what it left is printed after its own error, and is its own.)
+			if (!turn || state.vitest) end(e);
+			else
+				realImmediate(() => {
+					if (!thrown) return end(e);
+					thrown.all.unshift(e);
+					end(thrown);
+				});
+		}
+	});
+
+export type Flags = {
+	only?: boolean;
+	todo?: boolean;
+	pattern?: string;
+	timeout?: number;
+	retry?: number;
+	agent?: boolean;
+	bail?: number;
+};
+const context = () => ({
+	task: state.task,
+	expect: (globalThis as any).expect,
+	onTestFinished: (f: Fn) => {
+		state.finished.push({ fn: f });
+	},
+	skip: () => {
+		throw new Skipped();
+	},
+});
+class Skipped {}
+
+const say = (s: string) => writeSync(2, s);
+
+const runFile = async (rootBlock: Block, out: any, flags: Flags) => {
+	const pattern =
+		flags.pattern === undefined ? null : new RegExp(flags.pattern);
+	const up = (c: any, k: "skip" | "todo" | "only") => {
+		for (let b = c; b; b = b.parent) if (b[k]) return true;
+		return false;
+	};
+	const any_ = (b: Block): boolean =>
+		b.kids.some((k) => k.only || ("kids" in k && any_(k)));
+	const hasOnly = !!flags.only || any_(rootBlock);
+	const fullName = (path: string[], name: string) => [...path, name].join(" ");
+	const chosen = (c: Case) => !hasOnly || up(c, "only");
+	const matches = (c: Case, path: string[]) =>
+		!pattern || pattern.test(fullName(path, c.name));
+	const runs = (c: Case) =>
+		chosen(c) && !up(c, "skip") && (!up(c, "todo") || !!flags.todo) && !!c.fn;
+	const live = (b: Block, path: string[]): boolean =>
+		b.kids.some((k) =>
+			"kids" in k ? live(k, [...path, k.name]) : matches(k, path) && runs(k),
+		);
+	const timeout = flags.timeout ?? state.timeout;
+	const hooks = async (list: Hook[]) => {
+		for (const h of list) await call(h.fn, h.timeout ?? timeout);
+	};
+	const line = (status: string, name: string, t?: number) => {
+		out[status]++;
+		if (flags.agent && status !== "fail") return;
+		say(`(${status}) ${name}${t === undefined ? "" : ms(t)}\n`);
+	};
+	const failure = (e: any) => {
+		if (e instanceof Thrown) e.all.forEach(failure);
+		else if (!(e instanceof TimedOut)) say(errorText(e));
+	};
+	const one = async (c: Case, path: string[], chain: Block[]) => {
+		const name = [...path, c.name].join(" > ");
+		if (!matches(c, path)) return void out.filtered++;
+		if (!chosen(c)) return;
+		if (up(c, "skip")) return line("skip", name);
+		const todo = up(c, "todo");
+		if (!c.fn || (todo && !flags.todo)) return line("todo", name);
+		let tries = 0;
+		const t0 = now(),
+			retry = c.retry || flags.retry || 0;
+		let failed: any;
+		for (let attempt = 0; attempt <= retry; attempt++) {
+			failed = undefined;
+			tries = attempt + 1;
+			state.current = { name: fullName(path, c.name), counts: new Map() };
+			state.finished = [];
+			state.task = {
+				name: c.name,
+				fullName: fullName(path, c.name),
+				meta: {},
+				context: {},
+			};
+			counted.wants = null;
+			counted.has = false;
+			const before = counted.calls;
+			try {
+				for (const b of chain) await hooks(b.be);
+				await call(c.fn, c.timeout ?? timeout, true);
+			} catch (e) {
+				failed = e;
+			}
+			const skipped = failed instanceof Skipped;
+			if (skipped) failed = undefined;
+			for (let i = chain.length - 1; i >= 0; i--)
+				for (const h of chain[i]!.ae)
+					try {
+						await call(h.fn, h.timeout ?? timeout);
+					} catch (e) {
+						failed ??= e;
+					}
+			for (const h of state.finished)
+				try {
+					await call(h.fn, h.timeout ?? timeout);
+				} catch (e) {
+					failed ??= e;
+				}
+			if (skipped) {
+				line("skip", name);
+				return;
+			}
+			if (failed === undefined) {
+				const got = counted.calls - before;
+				if (counted.wants !== null && got !== counted.wants)
+					failed = {
+						assertion: `expected ${counted.wants} assertions, but test ended with ${got} assertion${got === 1 ? "" : "s"}`,
+					};
+				else if (counted.has && !got)
+					failed = {
+						assertion:
+							"received 0 assertions, but expected at least one assertion to be called",
+					};
+			}
+			if (failed === undefined || c.failing) break;
+			if (attempt < retry) {
+				failure(failed);
+				counted.calls = before;
+			}
+		}
+		const took = Math.max(0, now() - t0);
+		const shown = tries > 1 ? `${name} (attempt ${tries})` : name;
+		if (c.failing) {
+			if (failed === undefined) {
+				line("fail", shown, took);
+				say(
+					"  ^ this test is marked as failing but it passed. Remove `.failing` if tested behavior now works\n",
+				);
+			} else line("pass", shown, took);
+		} else if (todo) {
+			if (failed === undefined) {
+				line("fail", shown, took);
+				say(
+					"  ^ this test is marked as todo but passes. Remove `.todo` if tested behavior now works\n",
+				);
+			} else {
+				failure(failed);
+				line("todo", shown, took);
+			}
+		} else if (failed === undefined) line("pass", shown, took);
+		else {
+			if (failed.assertion) say(`AssertionError: ${failed.assertion}\n`);
+			else failure(failed);
+			line("fail", shown, took);
+			if (failed instanceof TimedOut)
+				say(`  ^ this test timed out after ${failed.ms}ms.\n`);
+		}
+		if (flags.bail && out.fail >= flags.bail) out.bail = true;
+	};
+	const unnamed = (path: string[], e: any) => {
+		failure(e);
+		line("fail", [...path, "(unnamed)"].join(" > "));
+	};
+	const walk = async (b: Block, path: string[], chain: Block[]) => {
+		const alive = live(b, path),
+			inner = [...chain, b];
+		let broken = false;
+		if (alive)
+			try {
+				await hooks(b.ba);
+			} catch (e) {
+				broken = true;
+				unnamed(path, e);
+			}
+		for (const k of b.kids) {
+			if (broken || out.bail) break;
+			if ("kids" in k) await walk(k, [...path, k.name], inner);
+			else await one(k, path, inner);
+		}
+		if (alive)
+			for (const h of b.aa)
+				try {
+					await call(h.fn, h.timeout ?? timeout);
+				} catch (e) {
+					unnamed(path, e);
+				}
+	};
+	await walk(rootBlock, [], []);
+};
+
+export const run = async (
+	files: Record<string, () => Promise<unknown>>,
+	vitest: string[] = [],
+) => {
+	const likeVitest = new Set(vitest);
+	const all = Object.keys(files),
+		paths =
+			process.env.TESTOISE_FILES?.split("\n").filter(
+				(f) => f.split("\t")[0]! in files,
+			) ?? all;
+	const flags: Flags & { globals?: string } = JSON.parse(
+			process.env.TESTOISE_FLAGS ?? "{}",
+		),
+		dir = process.env.OUT!;
+	const R: any = {
+		envs: {},
+		conds: {},
+		docs: {},
+		environment: "node",
+		now,
+		pid: (p: number) => {
+			process.pid = p;
+		},
+		once: process.env.PER === "1",
+		go: null,
+		hold: null,
+		used: () => [],
+		warm: async () => true,
+	};
+	state.vitest = flags.globals === "vitest";
+	if (likeVitest.size) vitestMatchers();
+	process.on("uncaughtException", stray);
+	process.on("unhandledRejection", stray);
+	const libc = dlopen(
+		process.platform === "darwin" ? "libSystem.B.dylib" : "libc.so.6",
+		{ dup2: { args: ["i32", "i32"], returns: "i32" } },
+	);
+	const one = async (path: string): Promise<any> => {
+		if (R.hold) {
+			const hold = R.hold;
+			R.hold = null;
+			path = await hold(new Set());
+		}
+		const [file = path] = path.split("\t");
+		// (--bail: what the files before this one failed is kept on disk, which no putting back of memory undoes.)
+		let before_ = 0;
+		if (flags.bail)
+			try {
+				before_ = Number(readFileSync(dir + "/failed", "utf8"));
+			} catch {}
+		const t0 = now(),
+			out: any = {
+				name: path,
+				pass: 0,
+				fail: 0,
+				skip: 0,
+				todo: 0,
+				filtered: 0,
+				errors: 0,
+				calls: 0,
+				snapshots: { added: 0, passed: 0, failed: 0 },
+			};
+		// The file's own output, to be shown under its name.
+		const i = paths.indexOf(path);
+		for (const fd of [1, 2]) {
+			const f = openSync(`${dir}/f${i}.${fd}`, "w");
+			libc.symbols.dup2(f, fd);
+			closeSync(f);
+		}
+		state.at = state.root;
+		state.path = file;
+		state.likeVitest = likeVitest.has(file);
+		strays.length = 0;
+		snapshots.open(file, out.snapshots);
+		// (A file that does not load is a failed test too; an error that comes between two tests is only an error.)
+		const unhandled = (e: any, fails = 0) => {
+			out.errors++;
+			out.fail += fails;
+			say(
+				`\n# Unhandled error between tests\n-------------------------------\n${errorText(e).replace(/at <anonymous> \(([^()\n]*)\)\n$/, "at $1\n")}-------------------------------\n\n`,
+			);
+		};
+		between = unhandled;
+		if (flags.bail && before_ >= flags.bail) return { ...out, unrun: true };
+		try {
+			const before = counted.calls;
+			await files[file]!();
+			await runFile(
+				state.root,
+				out,
+				flags.bail ? { ...flags, bail: flags.bail - before_ } : flags,
+			);
+			for (const e of strays.splice(0)) unhandled(e);
+			snapshots.save();
+			out.calls = counted.calls - before;
+		} catch (e) {
+			out.unloaded = true;
+			unhandled(e, 1);
+		}
+		if (flags.bail) writeFileSync(dir + "/failed", String(before_ + out.fail));
+		out.all = now() - t0;
+		return out;
+	};
+	await zygote(R, paths, one);
+};

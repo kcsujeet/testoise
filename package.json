@@ -1,15 +1,16 @@
 {
 	"name": "@ilamy/testoise",
 	"version": "0.2.0",
-	"description": "Lightweight and fully type-safe lazy test variables for Bun, Vitest, Jest, and Node.js. Inspired by RSpec.",
+	"description": "A fast test runner for Jest, Vitest and bun test projects, a fast stand-in for jsdom, and type-safe lazy test variables inspired by RSpec.",
 	"scripts": {
 		"test": "bun run test:core && bun run test:bun && bun run test:vitest && bun run test:jest && bun run test:node",
-		"test:core": "bun test tests/",
-		"test:bun": "bun test examples/bun",
-		"test:vitest": "cd examples/vitest && bun run test",
+		"test:core": "bun test ./tests/",
+		"test:bun": "bun test examples/bun --path-ignore-patterns '**/dom/**' && cd examples && bun --config=bunfig.dom.toml test --isolate",
+		"test:vitest": "cd examples/vitest && bun run test && cd .. && vitest run --root . -c vitest.dom.config.ts",
 		"test:jest": "cd examples/jest && bun run test",
 		"test:node": "node --import tsx --import ./examples/node/setup-env.ts --test examples/node/*.test.{ts,tsx}",
-		"build": "tsup",
+		"test:runner": "cd runner/tests && bash bun/run.sh && bun jest/run.ts && cd vitest && bun install && node run.mjs",
+		"build": "rm -rf dist && tsup",
 		"lint": "biome lint .",
 		"format": "biome format --write .",
 		"check": "biome check --write .",
@@ -24,10 +25,29 @@
 	"type": "module",
 	"files": [
 		"dist",
+		"src",
+		"runner",
+		"!runner/tests",
 		"README.md",
 		"LICENSE"
 	],
 	"exports": {
+		"./bun/lazy-vars": {
+			"types": "./dist/bun.d.ts",
+			"import": "./dist/bun.js"
+		},
+		"./vitest/lazy-vars": {
+			"types": "./dist/vitest.d.ts",
+			"import": "./dist/vitest.js"
+		},
+		"./jest/lazy-vars": {
+			"types": "./dist/jest.d.ts",
+			"import": "./dist/jest.js"
+		},
+		"./node/lazy-vars": {
+			"types": "./dist/node.d.ts",
+			"import": "./dist/node.js"
+		},
 		"./bun": {
 			"types": "./dist/bun.d.ts",
 			"import": "./dist/bun.js"
@@ -43,6 +63,28 @@
 		"./node": {
 			"types": "./dist/node.d.ts",
 			"import": "./dist/node.js"
+		},
+		"./jsdom": {
+			"types": "./dist/jsdom.d.ts",
+			"import": "./dist/jsdom.js",
+			"require": "./dist/jsdom.cjs"
+		},
+		"./jest/config": {
+			"types": "./dist/jest/config.d.ts",
+			"default": "./dist/jest/config.js"
+		},
+		"./jest/environment": "./dist/jest/environment.cjs",
+		"./vitest/config": {
+			"types": "./dist/vitest/config.d.ts",
+			"default": "./dist/vitest/config.js"
+		},
+		"./bun/start": {
+			"types": "./dist/bun/start.d.ts",
+			"import": "./dist/bun/start.js"
+		},
+		"./bun/config": {
+			"types": "./dist/bun/config.d.ts",
+			"import": "./dist/bun/config.js"
 		}
 	},
 	"devDependencies": {
@@ -60,8 +102,8 @@
 		"husky": "^9.1.7",
 		"jest": "^30.3.0",
 		"lint-staged": "^16.4.0",
-		"react": "^19.2.4",
-		"react-dom": "^19.2.4",
+		"react": "19.3.1",
+		"react-dom": "19.3.1",
 		"tsup": "^8.5.1",
 		"tsx": "^4.21.0",
 		"typescript": "^5.9.3",
@@ -72,5 +114,11 @@
 		"*.{ts,tsx,js,json}": [
 			"biome check --write --no-errors-on-unmatched"
 		]
+	},
+	"bin": {
+		"testoise": "./runner/testoise.ts"
+	},
+	"dependencies": {
+		"pretty-format": "^27.5.1"
 	}
 }

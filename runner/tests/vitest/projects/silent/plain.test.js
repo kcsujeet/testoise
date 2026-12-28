@@ -1,0 +1,3 @@
+import { execSync } from 'node:child_process'
+import { expect, test } from 'vitest'
+test('plain', () => { expect(1).toBe(1) }, 20000)

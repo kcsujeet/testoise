@@ -1,0 +1,4 @@
+# The page's tests (shared with Jest) and the Bun examples on testoise's own page: `bun --config=bunfig.dom.toml test --isolate`
+[test]
+preload = ["../dist/bun/config.js"]
+pathIgnorePatterns = ["jest/*.test.*", "vitest/**", "node/**", "**/mock-package*", "**/options-*", "**/own-environment*", "**/inline-snapshot*"]

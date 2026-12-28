@@ -1,0 +1,1 @@
+globalThis.fromSetup = 'set up'

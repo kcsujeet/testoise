@@ -35,15 +35,23 @@ export function testoise<R extends Registry>(
 	});
 }
 
-export function def<T>(name: string, factory: () => T): string {
-	beforeAll((suite) => {
-		pushContext(suite);
-		defineVar(name, factory);
-	});
+// Vitest hands a hook its suite last: as the only argument before 4.1, after the fixtures since.
+// 4.1 also reads the hook's parameters and refuses a plain one, so none is declared.
+const withSuite = (hook: (suite: unknown) => void) =>
+	function () {
+		// biome-ignore lint/complexity/noArguments: a declared parameter is what Vitest refuses
+		hook(arguments[arguments.length - 1]);
+	};
 
-	afterAll((suite) => {
-		popContext(suite);
-	});
+export function def<T>(name: string, factory: () => T): string {
+	beforeAll(
+		withSuite((suite) => {
+			pushContext(suite);
+			defineVar(name, factory);
+		}),
+	);
+
+	afterAll(withSuite(popContext));
 
 	beforeEach(() => {
 		activateContext();

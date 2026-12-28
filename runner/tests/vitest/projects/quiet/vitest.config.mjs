@@ -1,0 +1,1 @@
+export default { test: { projects: [{ test: { name: 'one', environment: 'node', include: ['one/*.test.js'] } }, { test: { name: 'two', color: 'red', environment: 'node', include: ['two/*.test.js'] } }] } }

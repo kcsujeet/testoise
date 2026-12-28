@@ -1,0 +1,1 @@
+export default { test: { projects: [{ test: { name: 'server', environment: 'node', include: ['server/*.test.js'] } }, { test: { name: 'page', environment: 'jsdom', include: ['page/*.test.js'] } }] } }

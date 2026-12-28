@@ -1,0 +1,684 @@
+#!/usr/bin/env -S bun --no-env-file --no-install
+import { dlopen } from "bun:ffi";
+import {
+	existsSync,
+	mkdirSync,
+	readdirSync,
+	readFileSync,
+	rmSync,
+	statSync,
+	writeFileSync,
+	writeSync,
+} from "node:fs";
+import { join, resolve } from "node:path";
+import { keep, takeAlong } from "../core/called-off";
+import { engines } from "../core/engine";
+import { limit, stopped, watch } from "../core/guard";
+import { testFiles } from "./build";
+
+takeAlong();
+/** Another program with this one's input and output; a signal to this process is answered while it runs. */
+const same = async (
+	cmd: string[],
+	env?: Record<string, string | undefined>,
+) => {
+	const p = Bun.spawn(cmd, {
+		env: env ?? process.env,
+		stdio: ["inherit", "inherit", "inherit"],
+	});
+	await p.exited;
+	return p.exitCode ?? 1;
+};
+
+const cwd = process.cwd(),
+	here = import.meta.dir,
+	core = resolve(here, "../core");
+const t0 = performance.now();
+const argv = process.argv.slice(2);
+// `bun test` reads .env, .env.test and .env.test.local. This has to be started with --no-env-file (its first line does), so
+// that it has read none. Started as `bun cli.ts` it has read others: what has the same value as in such a file is taken out.
+const dotenv = readdirSync(cwd).some((f) => f.startsWith(".env"));
+if (dotenv && !process.env.TESTOISE_CLEAN) {
+	const env: any = { ...process.env, TESTOISE_CLEAN: "1" };
+	if (!process.execArgv.includes("--no-env-file"))
+		for (const f of [
+			".env",
+			".env.development",
+			".env.local",
+			".env.development.local",
+		]) {
+			let text = "";
+			try {
+				text = readFileSync(f, "utf8");
+			} catch {
+				continue;
+			}
+			for (const [, k, v] of text.matchAll(
+				/^\s*(?:export\s+)?([\w.]+)\s*=\s*(.*?)\s*$/gm,
+			))
+				if (env[k!] === v!.replace(/^(["'`])(.*)\1$/, "$2")) delete env[k!];
+		}
+	delete env.NODE_ENV;
+	const r = Bun.spawnSync(
+		[
+			process.execPath,
+			"--no-install",
+			"-e",
+			"process.stdout.write(JSON.stringify(process.env))",
+		],
+		{
+			cwd,
+			env: { ...env, NODE_ENV: process.env.NODE_ENV ?? "test" },
+			stdout: "pipe",
+		},
+	);
+	process.exit(
+		await same(
+			[
+				process.execPath,
+				"--no-env-file",
+				"--no-install",
+				import.meta.path,
+				...argv,
+			],
+			JSON.parse(r.stdout.toString()),
+		),
+	);
+}
+const flags: any = {
+		agent: !!(
+			process.env.CLAUDECODE === "1" ||
+			process.env.AI_AGENT ||
+			process.env.REPL_ID === "1"
+		),
+	},
+	filters: string[] = [];
+let rebuild = false,
+	update = false,
+	rerun = 1,
+	config = resolve(cwd, "bunfig.toml");
+const hand = async (why: string): Promise<never> => {
+	process.stderr.write(
+		`testoise: ${why}; running your \`bun test\` instead.\n`,
+	);
+	// (A clean state for every file is what this runner promises: `bun test` gives one only when asked.)
+	const own = argv.some((a) => /^--(isolate|parallel)\b/.test(a));
+	process.exit(
+		await same([
+			process.execPath,
+			"--no-install",
+			"test",
+			...(own ? [] : ["--isolate"]),
+			...argv,
+		]),
+	);
+};
+for (let i = 0; i < argv.length; i++) {
+	const [a, ...v] = argv[i]!.split("="),
+		value = () => (v.length ? v.join("=") : argv[++i]!);
+	if (!a!.startsWith("-")) filters.push(argv[i]!);
+	else if (a === "-t" || a === "--test-name-pattern") flags.pattern = value();
+	else if (a === "--timeout") flags.timeout = +value();
+	else if (a === "--retry") flags.retry = +value();
+	else if (a === "--rerun-each") rerun = +value();
+	else if (a === "--todo") flags.todo = true;
+	else if (a === "--only") flags.only = true;
+	else if (a === "-u" || a === "--update-snapshots") update = true;
+	else if (a === "-c" || a === "--config") config = resolve(cwd, value());
+	else if (a === "--rebuild") rebuild = true;
+	else if (a === "--globals") flags.globals = value();
+	else if (a === "--bail") flags.bail = v.length ? +v[0]! : 1;
+	else await hand(`${a} is not supported`);
+}
+const bunfig: any = existsSync(config)
+	? Bun.TOML.parse(readFileSync(config, "utf8"))
+	: {};
+const test = bunfig.test ?? {};
+const KNOWN = [
+	"root",
+	"preload",
+	"pathIgnorePatterns",
+	"coverageReporter",
+	"coverageDir",
+	"coverageSkipTestFiles",
+	"coveragePathIgnorePatterns",
+	"coverageThreshold",
+	"smol",
+	"isolate",
+	"parallel",
+	"retry",
+	"rerunEach",
+];
+for (const k of Object.keys(test))
+	if (!KNOWN.includes(k) && !(k === "coverage" && !test[k]))
+		await hand(`bunfig.toml test.${k} is not supported`);
+for (const k of [
+	"define",
+	"loader",
+	"jsx",
+	"jsxImportSource",
+	"jsxFactory",
+	"macros",
+])
+	if (k in bunfig) await hand(`bunfig.toml ${k} is not supported`);
+flags.retry ??= test.retry;
+if (rerun === 1 && test.rerunEach) rerun = test.rerunEach;
+const preloads = [test.preload ?? []]
+	.flat()
+	.map((p: string) =>
+		Bun.resolveSync(p.startsWith(".") || p.startsWith("/") ? p : p, cwd),
+	);
+const all = testFiles(
+	cwd,
+	test.root ?? ".",
+	[test.pathIgnorePatterns ?? []].flat(),
+);
+const files = filters.length
+	? all.filter((f) =>
+			filters.some((x) =>
+				x.startsWith("./") || x.startsWith("/")
+					? f.startsWith(require("node:path").resolve(cwd, x))
+					: f.slice(cwd.length + 1).includes(x),
+			),
+		)
+	: all;
+// What the program can't do as `bun test` does it: a file that asks for its modules anew. Such files are left to
+// `bun test` itself, in a process beside ours, and their lines and counts stand with ours.
+const ANEW =
+	/\b(?:vi|jest)\s*\.\s*(?:resetModules|isolateModules\w*|doMock|doUnmock)\b/;
+const stock = new Set(all.filter((f) => ANEW.test(readFileSync(f, "utf8"))));
+const compiled = all.filter((f) => !stock.has(f));
+const out = resolve(
+	process.env.TESTOISE_CACHE ?? join(cwd, "node_modules/.cache/testoise-bun"),
+);
+// A file that fails here and passes under `bun test` (one that reads a function's source text, for one, which is not the
+// same in a bundle) may as well be a fault of ours or a test that fails now and then: only one that does so in two runs
+// on the same content is `bun test`'s from then on, until it is changed. See `failed` below.
+const content = (f: string) => Bun.hash(readFileSync(f)).toString(36);
+const before = (name: string): Record<string, string> => {
+	try {
+		return rebuild ? {} : JSON.parse(readFileSync(out + "/" + name, "utf8"));
+	} catch {
+		return {};
+	}
+};
+const always = before("theirs.json"),
+	once = before("once.json");
+for (const f of all) if (always[f] === content(f)) stock.add(f);
+const mine = files.filter((f) => !stock.has(f)),
+	theirs = files.filter((f) => stock.has(f));
+// The program is built anew when anything it was made of has changed: its sources, the list of test files, the settings.
+const stamp = (paths: string[]) =>
+	paths.map((p) => {
+		try {
+			const s = statSync(p);
+			return `${p} ${s.mtimeMs} ${s.size}`;
+		} catch {
+			return `${p} -`;
+		}
+	});
+const settings = [
+	config,
+	"tsconfig.json",
+	"jsconfig.json",
+	"package.json",
+	"bun.lock",
+	"bun.lockb",
+	"package-lock.json",
+	"pnpm-lock.yaml",
+	"yarn.lock",
+].map((f) => resolve(cwd, f));
+const current = () => {
+	try {
+		const was = JSON.parse(readFileSync(out + "/inputs.json", "utf8"));
+		return (
+			was.tests === all.join("\n") &&
+			was.stamp.join("\n") === stamp(was.paths).join("\n")
+		);
+	} catch {
+		return false;
+	}
+};
+if (rebuild || !existsSync(out + "/prog") || !current()) {
+	rmSync(out + "/inputs.json", { force: true });
+	// (In a process of its own: a large suite's build holds gigabytes, which this one would keep while the tests run.)
+	const made = Bun.spawn(
+		[process.execPath, "--no-env-file", "--no-install", here + "/build.ts"],
+		{
+			cwd,
+			stdin: Buffer.from(
+				JSON.stringify([cwd, preloads, compiled, out, { edits: true }]),
+			),
+			stdout: "pipe",
+			stderr: "inherit",
+		},
+	);
+	const [said, exit] = await Promise.all([
+		new Response(made.stdout).text(),
+		made.exited,
+	]);
+	if (exit)
+		await hand(`the program could not be built (${said.slice(0, 200)})`);
+	const b: { mocked: number } = JSON.parse(said);
+	const sources: string[] = JSON.parse(readFileSync(out + "/main.map", "utf8"))
+		.sources.map((p: string) => resolve(cwd, p))
+		.filter((p: string) => !p.startsWith(out));
+	const paths = [
+		...new Set(
+			[
+				...settings,
+				...preloads,
+				...stock,
+				...sources,
+				...readdirSync(here),
+				...readdirSync(here + "/rt"),
+			].map((p) =>
+				p.startsWith("/")
+					? p
+					: existsSync(here + "/" + p)
+						? here + "/" + p
+						: here + "/rt/" + p,
+			),
+		),
+	];
+	keep(
+		out + "/inputs.json",
+		JSON.stringify({ tests: all.join("\n"), paths, stamp: stamp(paths) }),
+	);
+	if (process.env.TESTOISE_VERBOSE)
+		process.stderr.write(
+			`built ${compiled.length} test files (${b.mocked} mocked modules) in ${((performance.now() - t0) / 1000).toFixed(1)} s\n`,
+		);
+}
+if (!files.length) await hand("no test file matches");
+const passed = argv.filter((a) => !filters.includes(a) && a !== "--rebuild");
+const beside = theirs.length
+	? Bun.spawn(
+			[
+				process.execPath,
+				"--no-install",
+				"test",
+				theirs.length > 8
+					? `--parallel=${Number(process.env.COPIES ?? 4)}`
+					: "--isolate",
+				...passed,
+				...theirs.map((f) => "./" + f.slice(cwd.length + 1)),
+			],
+			{ cwd, stdin: "ignore", stdout: "pipe", stderr: "pipe" },
+		)
+	: null;
+const heard = beside
+	? Promise.all([
+			new Response(beside.stdout).text(),
+			new Response(beside.stderr).text(),
+			beside.exited,
+		])
+	: null;
+const results = out + "/copies";
+const copies = String(Number(process.env.COPIES ?? 4));
+const changers = new Set<string>(
+	(() => {
+		try {
+			return JSON.parse(readFileSync(out + "/changers.json", "utf8"));
+		} catch {
+			return [];
+		}
+	})(),
+);
+// (--bail counts failures file after file: one copy, in the order of the files.)
+if (flags.bail && (theirs.length || mine.some((f) => changers.has(f))))
+	await hand(
+		"--bail with a file that needs `bun test` or runs uncompiled is not supported",
+	);
+// The library that puts a copy's memory back. Where the system refuses it (Linux before 6.7), every file gets a copy of its own.
+const library =
+	process.env.REWIND ??
+	core + (process.platform === "linux" ? "/rewind.so" : "/rewind.dylib");
+const rewind =
+	process.platform === "linux" &&
+	library &&
+	!(
+		existsSync(library) &&
+		dlopen(library, { able: { args: [], returns: "i32" } }).symbols.able()
+	)
+		? ""
+		: library;
+const env: any = {
+	NODE_ENV: "test",
+	...process.env,
+	NODE_ENV_SET: "1",
+	BUN_JSC_useConcurrentGC: "0",
+	BUN_JSC_numberOfGCMarkers: "1",
+	BUN_JSC_useConcurrentJIT: "0",
+	BUN_JSC_useMachForExceptions: "0",
+	OBJC_DISABLE_INITIALIZE_FORK_SAFETY: "YES",
+	BUN_GC_TIMER_DISABLE: "1",
+	BUN_JSC_percentCPUPerMBForEdenTimer: "0",
+	BUN_JSC_percentCPUPerMBForFullTimer: "0",
+	BUN_JSC_markedBlockCageSizeInMB: "16384",
+	MIMALLOC_PURGE_DELAY: "-1",
+	MallocLargeCache: "0",
+	TESTOISE_OUT: out,
+	TESTOISE_HERE: here,
+	TESTOISE_FLAGS: JSON.stringify({ ...flags, update }),
+	REWIND: rewind,
+	...(process.platform === "linux" && rewind
+		? { LD_PRELOAD: rewind /* it stands in for the system's madvise */ }
+		: {}),
+	COPIES: flags.bail ? "1" : copies,
+	SPARE: flags.bail
+		? "0" /* it would have the next file's tests under way */
+		: (process.env.SPARE ?? "1"),
+	PER: "1",
+	OUT: results,
+	// Libraries an earlier run's tests loaded: loaded in the parent, so that a copy that uses one can still be put back.
+	...(existsSync(out + "/libs.json") && !existsSync(out + "/nolibs")
+		? { LIBS: readFileSync(out + "/libs.json", "utf8") }
+		: {}),
+};
+const go = async (args: string[], extra: any) => {
+	const p = watch(
+		Bun.spawn([process.execPath, ...args], {
+			cwd,
+			env: { ...env, ...extra },
+			stdio: ["inherit", "inherit", "inherit"],
+		}),
+	);
+	await p.exited;
+	return p.exitCode;
+};
+const read = (dir: string) =>
+	readdirSync(dir)
+		.filter((f) => /^\d+\.json$/.test(f))
+		.flatMap((f) =>
+			readFileSync(dir + "/" + f, "utf8")
+				.split("\n")
+				.filter(Boolean)
+				.map((l) => JSON.parse(l)),
+		);
+// What runs: each file, or each of its runs under --rerun-each.
+const runs = mine.flatMap((f) =>
+	rerun > 1 ? Array.from({ length: rerun }, (_, k) => `${f}\t${k + 1}`) : [f],
+);
+// A compiled program's built-ins are read-only: a file that changes one is run uncompiled. Which files did is kept, so
+// that the next time they run beside the compiled ones and not after them.
+const FIXED = /read-only in a compiled executable/;
+const text = (dir: string, i: number, fd: number) => {
+	try {
+		return readFileSync(`${dir}/f${i}.${fd}`, "utf8");
+	} catch {
+		return "";
+	}
+};
+const got = new Map<string, any>(),
+	where = new Map<string, [string, number]>();
+const part = async (list: string[], dir: string, args: string[]) => {
+	if (!list.length) return 0;
+	rmSync(dir, { recursive: true, force: true });
+	mkdirSync(dir, { recursive: true });
+	let exit = await go(args, { TESTOISE_FILES: list.join("\n"), OUT: dir });
+	// (One of the libraries loaded ahead starts a thread, which no copy could take with it: without them from now on.)
+	if (existsSync(dir + "/threads") && env.LIBS) {
+		writeFileSync(out + "/nolibs", "");
+		delete env.LIBS;
+		rmSync(dir + "/threads");
+		exit = await go(args, { TESTOISE_FILES: list.join("\n"), OUT: dir });
+	}
+	for (const r of read(dir)) {
+		got.set(r.name, r);
+		where.set(r.name, [dir, list.indexOf(r.name)]);
+	}
+	if (existsSync(dir + "/libs"))
+		keep(
+			out + "/libs.json",
+			JSON.stringify([
+				...new Set(
+					readFileSync(dir + "/libs", "utf8")
+						.trim()
+						.split("\n"),
+				),
+			]),
+		);
+	return exit;
+};
+const uncompiled = ["--no-install", out + "/main.js"],
+	compiledToo = ["--aot-program-file", out + "/prog"];
+const fileOf = (run: string) => run.split("\t")[0]!;
+// A file that spends seconds in the same loops is several times faster just in time than in the compiled program: which
+// ones is measured over the runs, as for the other test runners (core/engine.ts).
+const choice = engines(out + "/engine.json");
+const picked = flags.bail
+	? new Set<string>()
+	: choice.pick(
+			runs
+				.filter((f) => !changers.has(fileOf(f)))
+				.map((f) => ({ key: f, path: fileOf(f) })),
+		);
+const plain = runs.filter((f) => changers.has(fileOf(f)) || picked.has(f));
+const fast = runs.filter((f) => !plain.includes(f));
+let [code] = await Promise.all([
+	part(fast, results, compiledToo),
+	part(plain, out + "/plain", uncompiled),
+]);
+const again = fast.filter((f, i) => FIXED.test(text(results, i, 2)));
+if (again.length && flags.bail)
+	await hand("--bail with a file that runs uncompiled is not supported");
+if (again.length) {
+	await part(again, out + "/again", uncompiled);
+	keep(
+		out + "/changers.json",
+		JSON.stringify([...new Set([...changers, ...again.map(fileOf)])]),
+	);
+}
+// (A file whose tests end otherwise uncompiled: run compiled after all.)
+const back = runs.filter((f) => {
+	const r = got.get(f);
+	if (!r || r.died || r.unrun || again.includes(f) || changers.has(fileOf(f)))
+		return false;
+	return !!choice.ran(
+		f,
+		fileOf(f),
+		picked.has(f) ? "plain" : "compiled",
+		r.all,
+		`${r.pass} ${r.fail} ${r.skip} ${r.todo}`,
+	);
+});
+await part(back, out + "/back", compiledToo);
+choice.save();
+const sum = {
+		pass: 0,
+		fail: 0,
+		skip: 0,
+		todo: 0,
+		filtered: 0,
+		errors: 0,
+		calls: 0,
+	},
+	snap = { added: 0, passed: 0, failed: 0 };
+// (A pipe takes what it has room for, and says EAGAIN when it has none: written until all of it is out.)
+const write = (fd: 1 | 2, s: string) => {
+	const b = Buffer.from(s);
+	for (let at = 0; at < b.length; )
+		try {
+			at += writeSync(fd, b, at);
+		} catch (e: any) {
+			if (e.code !== "EAGAIN") throw e;
+			Bun.sleepSync(1);
+		}
+};
+// What fails here is asked of `bun test` itself, a file a process: a file it passes is its result, not ours. One whose
+// copy did not live through it (the memory guard's doing, or a crash) is `bun test`'s result either way.
+const lost = (f: string) => {
+	const r = got.get(f);
+	return !r || !!r.died;
+};
+const failed = new Set(
+	runs
+		.filter((f) => lost(f) || got.get(f).fail || got.get(f).errors)
+		.map(fileOf),
+);
+const died = new Set(runs.filter((f) => got.get(f)?.died).map(fileOf));
+// (A copy the guard killed ends with signal 9.)
+const overLimit = stopped.length
+	? runs
+			.filter((f) => /wait status 9\b/.test(got.get(f)?.error ?? ""))
+			.map(fileOf)
+	: [];
+for (const f of new Set(runs.map(fileOf))) if (!failed.has(f)) delete once[f];
+const instead: { o: string; e: string; exit: number }[] = [],
+	passedThere = new Set<string>(),
+	needed = new Map<string, number>();
+if (failed.size && !process.env.TESTOISE_NO_RECHECK) {
+	const queue = [...failed];
+	await Promise.all(
+		Array.from({ length: Math.min(Number(copies), queue.length) }, async () => {
+			for (let f; (f = queue.shift()); ) {
+				const p = Bun.spawn(
+					[
+						process.execPath,
+						"--no-install",
+						"test",
+						"--isolate",
+						...passed,
+						"./" + f.slice(cwd.length + 1),
+					],
+					{ cwd, stdin: "ignore", stdout: "pipe", stderr: "pipe" },
+				);
+				const [o, e, exit] = await Promise.all([
+					new Response(p.stdout).text(),
+					new Response(p.stderr).text(),
+					p.exited,
+				]);
+				needed.set(f, Math.round(Number(p.resourceUsage()!.maxRSS) / 1e6));
+				if (exit && !died.has(f)) {
+					failed.delete(f);
+					delete once[f];
+					continue;
+				}
+				instead.push({ o, e, exit });
+				if (!exit) passedThere.add(f);
+			}
+		}),
+	);
+} else failed.clear();
+const forGood = new Set<string>();
+for (const f of passedThere) {
+	const now = content(f);
+	if (once[f] === now) {
+		always[f] = now;
+		forGood.add(f);
+		delete once[f];
+	} else once[f] = now;
+}
+keep(out + "/theirs.json", JSON.stringify(always));
+keep(out + "/once.json", JSON.stringify(once));
+if (flags.bail && instead.length)
+	await hand("--bail with a file that needs `bun test` is not supported");
+write(1, `bun test v${Bun.version} (${Bun.revision.slice(0, 9)})\n`);
+const short = (f: string) => f.slice(cwd.length + 1);
+for (const f of new Set(overLimit))
+	write(
+		2,
+		`testoise: ${short(f)} took more than ${limit} MB here and was stopped${needed.has(f) ? `; \`bun test\` ran it, in ${needed.get(f)} MB` : ""}.\n`,
+	);
+for (const f of passedThere)
+	write(
+		2,
+		`testoise: ${short(f)} failed here and passed under \`bun test\`${forGood.has(f) ? ", twice on this content: it is run by `bun test` from now on" : ""}.\n`,
+	);
+const ran = new Set<string>();
+runs.forEach((f) => {
+	const r = got.get(f),
+		[dir, k] = where.get(f) ?? [results, fast.indexOf(f)],
+		[file, run] = f.split("\t");
+	if (
+		failed.has(file!) ||
+		(run && run !== "1" && got.get(file + "\t1")?.unloaded)
+	)
+		return;
+	if (r?.unrun) return;
+	ran.add(file);
+	write(1, text(dir, k, 1));
+	const err = text(dir, k, 2),
+		head = `\n${file!.slice(cwd.length + 1)}:${run ? ` (run #${run})` : ""}\n`;
+	if (!r || r.died) {
+		sum.errors++;
+		sum.fail++;
+		write(2, `${head}${err}${r?.error ?? "not run"}\n`);
+		return;
+	}
+	for (const k of Object.keys(sum) as (keyof typeof sum)[]) sum[k] += r[k];
+	for (const k of Object.keys(snap) as (keyof typeof snap)[])
+		snap[k] += r.snapshots[k];
+	write(2, head + err);
+});
+const add = (o: string, e: string, exit: number) => {
+	write(1, o.replace(/^bun test v[^\n]*\n/, ""));
+	// (Its summary is the last run of lines that begins with a count of passes.)
+	const at = [...e.matchAll(/\n *\d+ pass\n/g)].at(-1)?.index;
+	if (at === undefined) {
+		write(2, e);
+		sum.errors++;
+	} else {
+		write(2, e.slice(0, at));
+		const end = e.slice(at),
+			count = (re: RegExp) => Number(end.match(re)?.[1] ?? 0);
+		sum.pass += count(/^ *(\d+) pass$/m);
+		sum.fail += count(/^ *(\d+) fail$/m);
+		sum.skip += count(/^ *(\d+) skip$/m);
+		sum.todo += count(/^ *(\d+) todo$/m);
+		sum.filtered += count(/^ *(\d+) filtered out$/m);
+		sum.errors += count(/^ *(\d+) errors?$/m);
+		sum.calls += count(/(\d+) expect\(\) calls/);
+		snap.passed += count(/^snapshots:[^\n]*?(\d+) passed/m);
+		snap.added += count(/^snapshots:[^\n]*?\+?(\d+) added/m);
+		snap.failed += count(/^snapshots:[^\n]*?(\d+) failed/m);
+		snap.passed += count(/^ *(\d+) snapshots,/m);
+	}
+	if (exit) code ||= exit;
+};
+// (Our own run's exit says only that something failed: with every result in, the counts say it.)
+if (instead.length && runs.every((f) => got.has(f))) code = 0;
+if (heard) add(...(await heard));
+for (const r of instead) add(r.o, r.e, r.exit);
+const total = sum.pass + sum.fail + sum.skip + sum.todo,
+	n = files.length,
+	took = performance.now() - t0;
+const time =
+	took >= 1000 ? `[${(took / 1000).toFixed(2)}s]` : `[${took.toFixed(2)}ms]`;
+if (flags.pattern !== undefined && !total) {
+	write(
+		2,
+		`error: regex ${JSON.stringify(flags.pattern)} matched 0 tests. Searched ${n} file${n === 1 ? "" : "s"} (skipping ${sum.filtered} test${sum.filtered === 1 ? "" : "s"}) ${time}\n`,
+	);
+	process.exit(1);
+}
+if (flags.bail && sum.fail >= flags.bail) {
+	write(
+		2,
+		`Ran ${total} test${total === 1 ? "" : "s"} across ${ran.size} file${ran.size === 1 ? "" : "s"}. ${time}\nBailed out after ${sum.fail} failure${sum.fail === 1 ? "" : "s"}\n`,
+	);
+	process.exit(1);
+}
+let s = `\n ${sum.pass} pass\n`;
+if (sum.filtered) s += ` ${sum.filtered} filtered out\n`;
+if (sum.skip) s += ` ${sum.skip} skip\n`;
+if (sum.todo) s += ` ${sum.todo} todo\n`;
+s += ` ${sum.fail} fail\n`;
+if (sum.errors) s += ` ${sum.errors} error${sum.errors === 1 ? "" : "s"}\n`;
+const snapped = [
+	snap.passed && `${snap.passed} passed`,
+	snap.added && `${snap.passed || snap.failed ? "" : "+"}${snap.added} added`,
+	snap.failed && `${snap.failed} failed`,
+].filter(Boolean);
+if (snap.added || snap.failed) s += `snapshots: ${snapped.join(", ")}\n`;
+const shots = snap.added + snap.passed + snap.failed;
+if (shots && !snap.added && !snap.failed)
+	s += ` ${shots} snapshots, ${sum.calls} expect() calls\n`;
+else if (sum.calls) s += ` ${sum.calls} expect() calls\n`;
+s += `Ran ${total} test${total === 1 ? "" : "s"} across ${n} file${n === 1 ? "" : "s"}. ${time}\n`;
+const theirsNow = files.filter((f) => stock.has(f) || forGood.has(f)).length;
+if (theirsNow)
+	s += `testoise: ${theirsNow} of these file${n === 1 ? "" : "s"} ${theirsNow === 1 ? "is" : "are"} run by \`bun test\` for good.\n`;
+write(2, s);
+process.exit(sum.fail || sum.errors || code ? 1 : 0);
