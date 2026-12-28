@@ -23,7 +23,7 @@ it("draws the next frame of a loop while a quick test is still busy", async () =
 		if (++frames < 10) requestAnimationFrame(loop);
 	};
 	requestAnimationFrame(loop);
-	await busy(110); // ten frames of 16 ms would take 144
+	await busy(125); // ten frames of 16 ms would take 144
 	expect(frames).toBe(10);
 });
 

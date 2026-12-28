@@ -749,7 +749,11 @@ const paint = () => {
 	const left = due - performance.now(),
 		before = left > 0 && (globalThis as any).__dueWithin?.(left);
 	if (before === "now") {
-		if (++turns < TURNS || performance.now() - since < FRAME / 3)
+		// (one of a long loop has waited already)
+		if (
+			nested <= QUICK_FRAMES &&
+			(++turns < TURNS || performance.now() - since < FRAME / 3)
+		)
 			return void later(paint, 0);
 	} else if (before) return void later(paint, left);
 	const all = asked;

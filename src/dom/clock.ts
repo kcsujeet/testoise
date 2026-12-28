@@ -202,7 +202,8 @@ const start = () => {
 				if (g.__realTime) return void rest(1);
 				if (quiet < QUIET && !over) return void (out ? rest(1) : si(look));
 				if (spent + wait > MOST) return void rest(Math.min(wait, 5));
-				off += wait;
+				// By whole milliseconds, or Date could show 999 after a wait of 1000.
+				off += Math.ceil(wait);
 				spent += wait;
 			}
 			quiet = 0;
@@ -273,7 +274,7 @@ const start = () => {
 					if (!h.f || !h.from || h.due > last || !g.__keeps(h.from)) continue;
 					const f = h.f;
 					h.close();
-					off += Math.max(0, h.due - now());
+					off += Math.max(0, Math.ceil(h.due - now()));
 					try {
 						f(...h.a);
 					} catch {} // no test is left to blame
