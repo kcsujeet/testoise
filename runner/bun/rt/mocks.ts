@@ -1,101 +1,241 @@
-// mock.module: each module some file mocks is reached through a wrapper whose exports are variables; a mock assigns them.
-type Entry = { real: any; now: any; names: string[]; set: (m: any) => void }; // `now`: what the module's variables hold
-const known = new Map<string, Entry>(),
-	wanted = new Map<string, any>();
-export const mockable = (
-	path: string,
-	real: any,
-	names: string[],
-	set: (m: any) => void,
-) => {
-	const e = {
-		real: { ...real },
-		now: { ...real, ...wanted.get(path) },
-		names,
-		set,
-	};
-	known.set(path, e);
-	if (wanted.has(path)) set(e.now);
+// mock.module and jest.mock: each module some file mocks is reached through a wrapper whose exports are getters, which
+// read the mock while there is one and the real module otherwise.
+type Entry = {
+	load: () => any;
+	real?: any;
+	now?: any; // what stands in for the module
+	whole?: boolean; // the mock is the module (Jest); else what it does not name stays as it was (`bun test`)
+	over: Record<string, any>; // spies
+	byHand?: () => any; // a package's `__mocks__` file
+	add: (names: string[]) => void;
 };
-// Sets some of a module's exports. A module that passes one on (`export * from`) has a variable of its own with the same
-// value, which in a bundle does not follow by itself: it is found by that value and set too.
-const change = (e: Entry, some: any) => {
-	const before = e.now;
-	e.set((e.now = { ...before, ...some }));
-	for (const name of Object.keys(some)) {
-		const old = before[name];
-		if (
-			old === some[name] ||
-			(typeof old !== "function" && (typeof old !== "object" || !old))
-		)
-			continue;
-		for (const other of known.values()) {
-			const passed = other.names.filter((n) => other.now[n] === old);
-			if (passed.length)
-				change(other, Object.fromEntries(passed.map((n) => [n, some[name]])));
-		}
+const known = new Map<string, Entry>(),
+	given = new Map<string, any>(), // what a factory or a `__mocks__` file returned
+	wholes = new Set<string>(),
+	unmocked = new Set<string>(),
+	// A mock is made when its module is first loaded, as Jest makes it at the first `require`.
+	pending = new Map<string, (load: () => any) => void>();
+const make = (path: string, load: () => any) => {
+	const f = pending.get(path);
+	if (f) {
+		pending.delete(path);
+		f(load);
 	}
 };
+const realOf = (e: Entry) => (e.real ??= e.load());
+// (A factory may give a plain value, as for a picture's address: it is the default export.)
+const shape = (m: any) =>
+	m === null || (typeof m !== "object" && typeof m !== "function")
+		? { default: m }
+		: typeof m === "function" ||
+	(m && typeof m === "object" && !("default" in m) && !m.__esModule)
+		? Object.create(m, { default: { value: m, enumerable: true } })
+		: m;
+const set = (e: Entry, m: any, whole: boolean) => {
+	e.now = m === undefined ? undefined : shape(m);
+	e.whole = whole;
+	if (m && (typeof m === "object" || typeof m === "function"))
+		e.add(Object.keys(m));
+};
+/** `names`: an ES module's; null for a CommonJS one, whose names are asked of it. */
+export const wrap = (
+	module: { exports: any },
+	path: string,
+	load: () => any,
+	names: string[] | null,
+	byHand?: () => any,
+) => {
+	make(path, load);
+	const mocked =
+		given.has(path) || (byHand !== undefined && !unmocked.has(path));
+	if (!names) {
+		// A CommonJS function can't be written into: a mock that is there when it loads is the module.
+		if (mocked) {
+			module.exports = given.has(path) ? given.get(path) : byHand!();
+			return;
+		}
+		const real = load();
+		if (typeof real === "function") {
+			module.exports = real;
+			return;
+		}
+		names = Object.keys(real);
+		if (real.__esModule && !names.includes("__esModule"))
+			Object.defineProperty(module.exports, "__esModule", { value: true });
+	} else
+		Object.defineProperty(module.exports, "__esModule", { value: true });
+	const out = module.exports;
+	const e: Entry = {
+		load,
+		over: {},
+		byHand,
+		add: (more) => {
+			for (const n of more)
+				if (n !== "__esModule" && !Object.hasOwn(out, n))
+					Object.defineProperty(out, n, {
+						enumerable: true,
+						// (A module's object may be written into, as `Prism.manual = true` does.)
+						set: (v) => {
+							e.over[n] = v;
+						},
+						get: () => {
+							if (n in e.over) return e.over[n];
+							const now = e.now;
+							if (now !== undefined && (e.whole || n in now)) return now[n];
+							return realOf(e)[n];
+						},
+					});
+		},
+	};
+	known.set(path, e);
+	e.add(names);
+	if (given.has(path)) set(e, given.get(path), wholes.has(path));
+	else if (byHand && !unmocked.has(path)) set(e, byHand(), false);
+	else realOf(e);
+};
 const jestOf = (): any => import.meta.require(["bun", "test"].join(":")).jest;
-const auto = (v: any, jest: any): any =>
-	typeof v === "function"
-		? jest.fn()
-		: Array.isArray(v)
-			? []
-			: v && typeof v === "object"
-				? Object.fromEntries(
-						Object.entries(v).map(([k, x]) => [k, auto(x, jest)]),
-					)
-				: v;
+// An automatic mock, as Jest makes them: functions and a class's methods are mock functions, arrays are empty.
+const auto = (v: any, jest: any, seen = new Map<any, any>()): any => {
+	if (Array.isArray(v)) return [];
+	if (!v || (typeof v !== "function" && typeof v !== "object")) return v;
+	if (seen.has(v)) return seen.get(v);
+	const out: any = typeof v === "function" ? jest.fn() : {};
+	seen.set(v, out);
+	for (const k of Object.getOwnPropertyNames(v)) {
+		if (
+			k === "prototype" ||
+			(typeof v === "function" &&
+				(k === "length" || k === "name" || k === "caller" || k === "arguments"))
+		)
+			continue;
+		const d = Object.getOwnPropertyDescriptor(v, k)!;
+		out[k] = auto("value" in d ? d.value : v[k], jest, seen);
+	}
+	if (typeof v === "function" && v.prototype)
+		for (
+			let p = v.prototype;
+			p && p !== Object.prototype && p !== Function.prototype;
+			p = Object.getPrototypeOf(p)
+		)
+			for (const k of Object.getOwnPropertyNames(p)) {
+				const d = Object.getOwnPropertyDescriptor(p, k)!;
+				if (k !== "constructor" && typeof d.value === "function")
+					out.prototype[k] ??= jest.fn();
+			}
+	else if (typeof v === "object") {
+		const p = Object.getPrototypeOf(v);
+		if (p && p !== Object.prototype)
+			for (const k of Object.getOwnPropertyNames(p))
+				if (
+					k !== "constructor" &&
+					typeof Object.getOwnPropertyDescriptor(p, k)!.value === "function"
+				)
+					out[k] ??= jest.fn();
+	}
+	return out;
+};
+const put = (path: string, m: any, whole: boolean) => {
+	given.set(path, m);
+	unmocked.delete(path);
+	whole ? wholes.add(path) : wholes.delete(path);
+	const e = known.get(path);
+	if (e) set(e, m, whole);
+};
+const forget = (path: string) => {
+	pending.delete(path);
+	given.delete(path);
+	const e = known.get(path);
+	if (e) {
+		e.now = undefined;
+		e.over = {};
+	}
+};
+// Vitest's factory may ask for the real module and may be a promise: such a mock is made when it is asked for.
+const eager = (factory: Function) =>
+	factory.length > 0 || factory.constructor.name === "AsyncFunction";
 (globalThis as any).__testoiseMock = (
 	path: string,
-	load: () => Promise<any>,
-	factory?: (importOriginal: () => Promise<any>) => any,
+	load: () => any,
+	factory: (importOriginal: () => Promise<any>) => any,
 ) => {
-	const put = (m: any) => {
-		const shaped =
-			typeof m === "function" ||
-			(m && typeof m === "object" && !("default" in m) && !m.__esModule)
-				? Object.assign({ default: m }, m)
-				: m;
-		wanted.set(path, shaped);
-		const e = known.get(path);
-		// (As `bun test`: what the factory does not name stays as it was.)
-		if (e) change(e, shaped);
-	};
-	const real = async () => {
-		if (!known.has(path)) await load();
-		return { ...(known.get(path)?.real ?? (await load())) };
-	};
-	if (!factory)
-		return real().then((r) =>
-			put(
-				Object.fromEntries(
-					Object.entries(r).map(([n, v]) => [n, auto(v, jestOf())]),
-				),
-			),
-		);
-	// (Vitest's factory may ask for the real module and may be a promise.)
-	const m = factory(real);
-	return m && typeof m.then === "function" ? m.then(put) : put(m);
+	unmocked.delete(path);
+	if (eager(factory)) {
+		const m = factory(async () => ({ ...(known.get(path)?.real ?? load()) }));
+		return m && typeof m.then === "function"
+			? m.then((x: any) => put(path, x, false))
+			: put(path, m, false);
+	}
+	if (known.has(path)) return put(path, factory(load), true);
+	forget(path);
+	pending.set(path, () => put(path, factory(load), true));
 };
-(globalThis as any).__testoiseActual = (m: any) => ({ ...m });
+(globalThis as any).__testoiseAuto = (
+	path: string,
+	load: () => any,
+	byHand?: () => any,
+) => {
+	const of = () => {
+		if (byHand) return put(path, byHand(), false);
+		const e = known.get(path),
+			r = e ? realOf(e) : load();
+		put(path, auto(typeof r === "function" ? r : { ...r }, jestOf()), false);
+	};
+	unmocked.delete(path);
+	if (known.has(path)) return of();
+	forget(path);
+	pending.set(path, of);
+};
+(globalThis as any).__testoiseUnmock = (path: string) => {
+	unmocked.add(path);
+	forget(path);
+};
+(globalThis as any).__testoiseRequired = (m: any) => m;
+(globalThis as any).__testoiseActual = (m: any) =>
+	typeof m === "function" ? m : { ...m };
 // The namespace of a bundled module can't be spied on so that its users see it: the spy sits on a plain object, and what
-// that object holds is handed to the module's variables. Restoring puts the module's own function back.
+// that object holds is what the module's getter hands out. Restoring takes it away.
 const live = new Map<object, () => void>();
-(globalThis as any).__testoiseSpy = (path: string, name: string) => {
+(globalThis as any).__testoiseSpy = (
+	path: string,
+	name: string,
+	access?: "get" | "set",
+) => {
 	const e = known.get(path)!,
-		holder: any = { [name]: e.now[name] };
+		was =
+			name in e.over
+				? e.over[name]
+				: e.now !== undefined && (e.whole || name in e.now)
+					? e.now[name]
+					: realOf(e)[name],
+		holder: any = { [name]: was },
+		before = name in e.over ? e.over[name] : undefined,
+		had = name in e.over;
 	// (From what the module holds now: a second spy on it leaves the first in place.)
+	// (A getter or setter is spied on as one: the holder gets an accessor, and so does what the wrapper reads.)
+	if (access)
+		Object.defineProperty(holder, name, {
+			configurable: true,
+			get: () => was,
+			set: () => {},
+		});
 	const spy = import.meta
 			.require(["bun", "test"].join(":"))
-			.spyOn(holder, name),
-		put = () => change(e, { [name]: holder[name] });
+			.spyOn(holder, name, ...(access ? [access] : [])),
+		put = () => {
+			if (access)
+				Object.defineProperty(e.over, name, {
+					configurable: true,
+					enumerable: true,
+					get: () => holder[name],
+				});
+			else e.over[name] = holder[name];
+		};
 	put();
 	const restore = spy.mockRestore.bind(spy),
 		back = () => {
 			restore();
-			put();
+			delete e.over[name];
+			if (had) e.over[name] = before;
 			live.delete(spy);
 		};
 	Object.defineProperty(spy, "mockRestore", {

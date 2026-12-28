@@ -118,6 +118,7 @@
 		"testoise": "./runner/testoise.ts"
 	},
 	"dependencies": {
-		"pretty-format": "^27.5.1"
+		"pretty-format": "^27.5.1",
+		"@babel/core": "^7.29.0"
 	}
 }

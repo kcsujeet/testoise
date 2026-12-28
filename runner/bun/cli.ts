@@ -99,7 +99,14 @@ const hand = async (why: string): Promise<never> => {
 		"--no-install",
 		"test",
 		...(own ? [] : ["--isolate"]),
-		...argv,
+		// (`bun test` reads `-c` only as `--config=`.)
+		...argv.flatMap((x, i) =>
+			/^(-c|--config)$/.test(argv[i - 1] ?? "")
+				? []
+				: /^(-c|--config)$/.test(x)
+					? [`--config=${argv[i + 1]}`]
+					: [x],
+		),
 	]);
 };
 for (let i = 0; i < argv.length; i++) {
@@ -139,11 +146,14 @@ const KNOWN = [
 	"rerunEach",
 ];
 const setups: { config: string; preloads: string[]; all: string[] }[] = [];
+let reactCompiler: boolean | string | undefined;
 for (const [i, config] of configs.entries()) {
 	const bunfig: any = existsSync(config)
 		? Bun.TOML.parse(readFileSync(config, "utf8"))
 		: {};
 	const test = bunfig.test ?? {};
+	conditions.push(...[bunfig.testoise?.conditions ?? []].flat());
+	reactCompiler ??= bunfig.testoise?.reactCompiler;
 	for (const k of Object.keys(test))
 		if (!KNOWN.includes(k) && !(k === "coverage" && !test[k]))
 			await hand(`bunfig.toml test.${k} is not supported`);
@@ -186,7 +196,9 @@ const files = all.filter(chosen);
 const ANEW =
 	/\b(?:vi|jest)\s*\.\s*(?:resetModules|isolateModules\w*|doMock|doUnmock)\b/;
 const stock = new Set(all.filter((f) => ANEW.test(readFileSync(f, "utf8"))));
-const compiled = all.filter((f) => !stock.has(f));
+const compiled = (process.env.TESTOISE_ONLY ? files : all).filter(
+	(f) => !stock.has(f),
+);
 const out = resolve(
 	process.env.TESTOISE_CACHE ?? join(cwd, "node_modules/.cache/testoise-bun"),
 );
@@ -275,7 +287,14 @@ const build = async (free: () => void) => {
 	rmSync(out + "/inputs.json", { force: true });
 	// (In a process of its own: a large suite's build holds gigabytes, which this one would keep while the tests run.)
 	const made = Bun.spawn(
-		[process.execPath, "--no-env-file", "--no-install", here + "/build.ts"],
+		[
+			process.execPath,
+			"--no-env-file",
+			"--no-install",
+			// (So that the paths the build asks Bun for are those the bundler takes.)
+			...conditions.map((c: string) => "--conditions=" + c),
+			here + "/build.ts",
+		],
 		{
 			cwd,
 			stdin: Buffer.from(
@@ -284,7 +303,11 @@ const build = async (free: () => void) => {
 					setups.map((s) => s.preloads),
 					compiled,
 					out,
-					{ edits: true, conditions },
+					{
+						edits: !process.env.DIAG_NOEDITS,
+						reactCompiler,
+						conditions,
+					},
 				]),
 			),
 			stdout: "pipe",
@@ -350,12 +373,18 @@ const passed = argv.filter(
 		!/^(-c|--config)(=|$)/.test(a) &&
 		!/^(-c|--config)$/.test(argv[i - 1] ?? ""),
 );
+// What `bun test` ran of each file, from the report it writes (not asked for when the run has a reporter of its own).
+let reports = 0;
+const reporting = !passed.some((a) => a.startsWith("--reporter"));
 const bunTest = async (setup: number, args: string[], list: string[]) => {
+	const xml = `${runFiles}/report-${reports++}.xml`;
 	const p = Bun.spawn(
 		[
 			process.execPath,
 			"--no-install",
 			"test",
+			"--preload=" + here + "/rt/theirs.ts",
+			...(reporting ? ["--reporter=junit", "--reporter-outfile=" + xml] : []),
 			...args,
 			...(existsSync(setups[setup]!.config)
 				? [`--config=${setups[setup]!.config}`]
@@ -370,7 +399,17 @@ const bunTest = async (setup: number, args: string[], list: string[]) => {
 		new Response(p.stderr).text(),
 		p.exited,
 	]);
-	return { o, e, exit, rss: Number(p.resourceUsage()!.maxRSS) };
+	let tests: Map<string, number> | null = null;
+	if (reporting && existsSync(xml)) {
+		tests = new Map(list.map((f) => [f, 0]));
+		for (const [, file] of readFileSync(xml, "utf8").matchAll(
+			/<testcase [^>]*\bfile="([^"]*)"/g,
+		)) {
+			const f = resolve(cwd, file!.replaceAll("&amp;", "&"));
+			tests.set(f, (tests.get(f) ?? 0) + 1);
+		}
+	}
+	return { o, e, exit, tests, rss: Number(p.resourceUsage()!.maxRSS) };
 };
 const heard = Promise.all(
 	setups.flatMap((s, i) => {
@@ -612,7 +651,10 @@ const overLimit = stopped.length
 const failedFiles = new Set([...failed].map(fileOf));
 for (const f of new Set(runs.map(fileOf)))
 	if (!failedFiles.has(f)) delete once[f];
-const instead: { o: string; e: string; exit: number }[] = [],
+const declared = new Map(
+	runs.map((f) => [fileOf(f), Number(got.get(f)?.declared ?? 0)]),
+);
+const instead: Awaited<ReturnType<typeof bunTest>>[] = [],
 	passedThere = new Set<string>(),
 	needed = new Map<string, number>();
 if (failed.size && !process.env.TESTOISE_NO_RECHECK) {
@@ -626,6 +668,12 @@ if (failed.size && !process.env.TESTOISE_NO_RECHECK) {
 				if (r.exit && !died.has(key)) {
 					failed.delete(key);
 					delete once[f];
+					continue;
+				}
+				// (A pass that ran fewer tests than the file declares is not one: ours stands.)
+				const n = r.tests?.get(f);
+				if (!r.exit && n !== undefined && (!n || n < declared.get(f)!)) {
+					failed.delete(key);
 					continue;
 				}
 				instead.push(r);
@@ -715,6 +763,38 @@ const add = (o: string, e: string, exit: number) => {
 if (instead.length && runs.every((f) => got.has(f))) code = 0;
 for (const r of await heard) add(r.o, r.e, r.exit);
 for (const r of instead) add(r.o, r.e, r.exit);
+// No file that was asked for goes unsaid: one with no test reported, or fewer than it declared, is an error.
+if (flags.pattern === undefined && !flags.bail && !flags.only) {
+	const reported = new Map<string, number>();
+	for (const f of runs) {
+		const r = got.get(f);
+		if (!r || failed.has(baseOf(f))) continue;
+		reported.set(
+			fileOf(f),
+			Math.max(
+				reported.get(fileOf(f)) ?? 0,
+				r.pass + r.fail + r.skip + r.todo + r.filtered,
+			),
+		);
+	}
+	for (const r of [...(await heard), ...instead])
+		for (const [f, n] of r.tests ?? []) reported.set(f, n);
+	for (const f of files) {
+		const n = reported.get(f),
+			of = declared.get(f) ?? 0;
+		// (Not known: run by `bun test` with a reporter of the run's own.)
+		if (n === undefined) continue;
+		if (n && n >= of) continue;
+		// (A file whose error is printed under its name is already said.)
+		if (!n && runs.some((r) => fileOf(r) === f && !failed.has(baseOf(r)) && got.get(r)?.errors))
+			continue;
+		sum.errors++;
+		write(
+			2,
+			`testoise: ${short(f)} reported ${n ? `${n} of its ${of} tests` : "no tests"}.\n`,
+		);
+	}
+}
 const total = sum.pass + sum.fail + sum.skip + sum.todo,
 	n = setups.reduce(
 		(n, s) => n + files.filter((f) => s.all.includes(f)).length,

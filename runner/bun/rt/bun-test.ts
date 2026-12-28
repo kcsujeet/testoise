@@ -375,3 +375,6 @@ Object.assign(globalThis, {
 	xtest,
 	xdescribe,
 });
+// (`jest.spyOn(namespace, name)` is rewritten to this, see mocks.ts.)
+jest.__testoiseSpy = vi.__testoiseSpy = (...args: [string, string, any?]) =>
+	(globalThis as any).__testoiseSpy(...args);

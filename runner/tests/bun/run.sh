@@ -24,5 +24,7 @@ fi
 	echo "$H/projects/bail.sh --bail"
 } | xargs -P 3 -I{} bash -c "bash '$H/run.sh' one {}"
 status=$?
-bash "$H/calledoff.sh" "$H/../../bun"
+bash "$H/calledoff.sh" "$H/../../bun" || status=1
+bash "$H/notests.sh" "$H/../../bun" || status=1
+bash "$H/fixes.sh" "$H/../../bun" || status=1
 exit $status

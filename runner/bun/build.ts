@@ -1,12 +1,7 @@
+import { createRequire } from "node:module";
 // One program: the page, the preloads, the scheduler and every test file, built by Bun as ES modules.
-import {
-	existsSync,
-	mkdirSync,
-	readdirSync,
-	readFileSync,
-	renameSync,
-	writeFileSync,
-} from "node:fs";
+import { maskTemplates, twins, useBabel } from "../core/pure";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync, statSync } from "node:fs";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { edit } from "../../src/dom/edits.ts";
 
@@ -55,47 +50,157 @@ const replacers = (cwd: string) => {
 		}
 	return out;
 };
+// Jest's `__mocks__` folders: a file beside a module stands in for it where `jest.mock` names it without a factory; one
+// named after a package stands in for that package in every test file.
+const EXT = /\.[mc]?[jt]sx?$/;
+const manualMocks = (cwd: string) => {
+	const beside = new Map<string, string>(),
+		packages = new Map<string, string>(),
+		files: string[] = [],
+		dirs = [cwd];
+	for (let i = 0; i < dirs.length; i++)
+		for (const e of readdirSync(dirs[i]!, { withFileTypes: true })) {
+			const p = join(dirs[i]!, e.name);
+			if (e.isDirectory()) {
+				if (e.name !== "node_modules" && !e.name.startsWith(".")) dirs.push(p);
+			} else if (EXT.test(e.name) && p.includes("/__mocks__/")) files.push(p);
+		}
+	for (const f of files) {
+		const at = f.lastIndexOf("/__mocks__/"),
+			folder = f.slice(0, at),
+			name = f.slice(at + "/__mocks__/".length).replace(EXT, "");
+		const near = [".ts", ".tsx", ".js", ".jsx", "/index.ts", "/index.tsx"]
+			.map((x) => folder + "/" + name + x)
+			.find((x) => existsSync(x));
+		if (near) beside.set(near, f);
+		else
+			try {
+				const p = Bun.resolveSync(name, folder);
+				if (p.includes("/node_modules/")) packages.set(p, f);
+			} catch {}
+	}
+	return { files, beside, packages };
+};
+
+// The wrapper of a mocked ES module is CommonJS. An importer the bundler takes for Node's kind (`"type": "module"`,
+// `.mjs`) would take the wrapper itself for its default export: its `__toESM` is told the module is an ES one.
+const parses = (src: string, path: string) => {
+	try {
+		new Bun.Transpiler({
+			loader: extname(path).slice(1).replace(/^[mc]/, "") as any,
+		}).transformSync(src);
+		return true;
+	} catch {
+		return false;
+	}
+};
+// A rewrite of a name that leads nowhere leaves the text as it is: it may be inside a string.
+const kept =
+	(to: (...m: string[]) => string) =>
+	(...m: string[]) => {
+		try {
+			return to(...m);
+		} catch {
+			return m[0]!;
+		}
+	};
+// `import(`folder/${name}`)` can't be followed by a bundler: every file it could name is listed. A file left to be read
+// from disk would load its packages a second time.
+const contexts = (src: string, from: string, cwd: string) =>
+	src.replace(
+		/\bimport\(\s*(?:\/\*(?:[^*]|\*(?!\/))*\*\/\s*)?`([^`$]+\/)\$\{([^}`]+)\}`\s*\)/g,
+		(all, prefix: string, name: string) => {
+			const dir = folderOf(prefix, from, cwd);
+			if (!dir) return all;
+			const cases: string[] = [];
+			for (const f of readdirSync(dir, { recursive: true }) as string[]) {
+				if (!/\.[jt]sx?$/.test(f) || TEST.test(f) || /\.d\.ts$/.test(f)) continue;
+				const key = f.replace(/\.[jt]sx?$/, "");
+				for (const k of new Set([f, key, key.replace(/\/index$/, "")]))
+					cases.push(
+						`case ${JSON.stringify(k)}: return import(${JSON.stringify(dir + "/" + f)});`,
+					);
+			}
+			return `((n) => { switch (n) { ${cases.join(" ")} } return Promise.reject(new Error("Cannot find module " + n)); })(String(${name}))`;
+		},
+	);
+const folderOf = (prefix: string, from: string, cwd: string) => {
+	const tries = prefix.startsWith(".")
+		? [resolve(dirname(from), prefix)]
+		: [];
+	try {
+		const paths = Bun.JSONC.parse(
+			readFileSync(resolve(cwd, "tsconfig.json"), "utf8"),
+		) as any;
+		const { baseUrl = ".", paths: map = {} } = paths.compilerOptions ?? {};
+		for (const [key, to] of Object.entries<string[]>(map)) {
+			const head = key.replace(/\*$/, "");
+			if (key.endsWith("*") && prefix.startsWith(head))
+				for (const t of to)
+					tries.push(
+						resolve(cwd, baseUrl, t.replace(/\*$/, "") + prefix.slice(head.length)),
+					);
+		}
+	} catch {}
+	// (And a package, as a workspace linked into node_modules.)
+	if (!prefix.startsWith("."))
+		for (let at = dirname(from); at !== dirname(at); at = dirname(at))
+			tries.push(resolve(at, "node_modules", prefix));
+	return tries.find((d) => existsSync(d) && statSync(d).isDirectory());
+};
+const liveDefaults = (js: string) => {
+	const ours = new Set(
+		[
+			...js.matchAll(
+				/var (require_[\w$]+) = __commonJS\(function\(exports\w*, module\w*\) \{\n[^\n]*\.wrap\(module\w*, "[^\n]*, (?:\[|null, \()/g,
+			),
+		].map((m) => m[1]!),
+	);
+	return js.replace(/__toESM\((require_[\w$]+)\(\), 1\)/g, (all, n) =>
+		ours.has(n) ? `__toESM(${n}())` : all,
+	);
+};
 const OUR_PAGE = /testoise\/bun\/config|\/dist\/bun\/config/;
 // A module that is mocked may be one no loader here reads (a `.po` catalog): it has no real self to offer.
 const CODE = /\.([mc]?[jt]sx?|json)$/;
 const MOCKS =
-	/(?<![.\w$])(?:jest|mock|vi)\.(mock|module|doMock)\(\s*(["'])([^"'\n]+)\2/g;
-// A mock has to be in place before the modules that read it at load: a file's imports are moved below its last mock.
+	/(?<![\w$]|(?<!\.\.)\.)(?:jest|mock|vi)\.(mock|module|doMock)\(\s*(["'])([^"'\n]+)\2/g;
+// A mock has to be in place before the modules it is for are loaded: as Jest's transform does, a file's `jest.mock` calls
+// are moved above its imports, and those become `await import` calls where they stand, so that they run after the mocks.
 const mocksFirst = (src: string): string => {
-	// (Bun's own `mock.module` stays where it is, as under `bun test`: what a file does before it has its imports.)
-	const calls = [...src.matchAll(/^(?:jest|vi)\.mock\(/gm)];
-	if (!calls.length) return src;
-	const imports: string[] = [];
-	// An import whose names a mock's factory reads stays where it is: it has to have run when the factory is asked.
+	// (Bun's own `mock.module` stays where it is, as under `bun test`.)
+	const calls = [
+		...src.matchAll(/^(?:jest|vi)\.(?:mock|unmock|dontMock)\(/gm),
+	];
+	const bun = [...src.matchAll(/^mock\.module\(/gm)];
+	if (!calls.length && !bun.length) return src;
 	const ends = (text: string, from: number) => {
-		if (/\);?[ \t]*$/.test(text.slice(from, text.indexOf("\n", from))))
-			return text.indexOf("\n", from);
-		const m = text
-			.slice(text.indexOf("\n", from))
-			.match(/(^\S[^\n]*\);?[ \t]*$)|(^[})\]]+\);?[ \t]*$)/m);
-		return m ? text.indexOf("\n", from) + m.index! + m[0].length : text.length;
+		const eol = text.indexOf("\n", from);
+		if (eol < 0) return text.length;
+		if (/\);?[ \t]*$/.test(text.slice(from, eol))) return eol;
+		// (The first line that starts at the margin and ends the call.)
+		const m = text.slice(eol).match(/^(\S[^\n]*)?\);?[ \t]*$/m);
+		return m ? eol + m.index! + m[0].length : text.length;
 	};
-	// (Bun's `mock.module` is not lifted above the file's own lines by `bun test`: what those above the first call read
-	// has to be there when they run.)
-	const above = calls[0]![0].startsWith("mock.")
-		? src
-				.slice(0, calls[0]!.index)
-				.replace(/^import\s[^'"]*?(["'])[^"'\n]+\1;?/gm, "")
-		: "";
-	const read = [
-		above,
-		...calls.map((c) => src.slice(c.index, ends(src, c.index!))),
-	].join("\n");
+	const lifted: string[] = [];
+	for (const c of calls.reverse()) {
+		const to = ends(src, c.index!);
+		const call = src.slice(c.index, to).replace(/;?\s*$/, ";");
+		lifted.unshift(call);
+		src = src.slice(0, c.index) + src.slice(to);
+	}
+	let first = -1;
 	src = src.replace(
-		/^import\s+(?!type\s)(?:([\w$*\s{},]+?)\s+from\s+)?(["'])([^"'\n]+)\2;?/gm,
-		(all, what: string | undefined, _q, spec: string) => {
+		/(?<=^|^"use no memo";)import\s+(?!type\s)(?:([\w$*\s{},]+?)\s+from\s+)?(["'])([^"'\n]+)\2;?/gm,
+		(all, what: string | undefined, _q, spec: string, at: number) => {
 			if (
 				/^(bun:test|@jest\/globals|vitest)$/.test(spec) ||
 				spec === here + "/rt/bun-test.ts"
 			)
 				return all;
 			const get = `await import(${JSON.stringify(spec)})`,
-				names: string[] = [];
+				names: string[] = [],
+				out: string[] = [];
 			let rest = what?.trim() ?? "",
 				ns = "";
 			rest = rest
@@ -114,35 +219,26 @@ const mocksFirst = (src: string): string => {
 				});
 			const def = rest.replace(/[,\s]/g, "");
 			if (def) names.unshift(`default: ${def}`);
-			const bound = [
-				ns,
-				...names.map((n) => n.split(":").at(-1)!.trim()),
-			].filter(Boolean);
-			if (
-				bound.some((n) =>
-					new RegExp(
-						`(?<![.\\w$])${n.replace(/\$/g, "\\$")}(?![\\w$]|\\s*:)`,
-					).test(read),
-				)
-			)
-				return all;
-			if (ns) imports.push(`const ${ns} = ${get}`);
+			if (ns) out.push(`const ${ns} = ${get}`);
 			if (names.length)
-				imports.push(`const { ${names.join(", ")} } = ${ns || get}`);
-			if (!what) imports.push(get);
-			return all.replace(/[^\n]/g, "");
+				out.push(`const { ${names.join(", ")} } = ${ns || get}`);
+			if (!what) out.push(get);
+			if (first < 0) first = at;
+			return out.length
+				? out.join("; ") + ";" + all.replace(/[^\n]/g, "")
+				: all.replace(/[^\n]/g, "");
 		},
 	);
-	// the last mock statement ends where its line does, or at the first line that closes it
-	const last = [...src.matchAll(/^(?:jest|mock|vi)\.(?:mock|module)\(/gm)].at(
-		-1,
-	)!.index!;
-	const at = ends(src, last);
-	src = src.slice(0, at) + "\n" + imports.join("; ") + ";" + src.slice(at);
-	return src.replace(/^((?:jest|mock|vi)\.(?:mock|module)\()/gm, "await $1");
+	const at = first >= 0 ? first : (calls.at(-1)?.index ?? 0);
+	return (
+		src.slice(0, at) +
+		lifted.join("\n") +
+		"\n" +
+		src.slice(at)
+	).replace(/^(mock\.module\()/gm, "await $1");
 };
 const ACTUAL =
-	/(?<![.\w$])(?:jest\.requireActual|vi\.importActual)(?:<[\s\S]{0,200}?>)?\s*\(\s*(["'])([^"'\n]+)\1/g;
+	/(?<![\w$]|(?<!\.\.)\.)(?:jest\.requireActual|vi\.importActual)(?:<[\s\S]{0,200}?>)?\s*\(\s*(["'])([^"'\n]+)\1/g;
 
 // `await import(mui.resolve('chai'))`, where `mui` is a `createRequire` of a place that can be told from the text: a
 // compiled program would load that module from the disk, a second copy beside the one it holds (and chai's plugins would
@@ -257,22 +353,55 @@ export const build = async (
 	setups: string[][],
 	files: string[],
 	out: string,
-	o: { edits: boolean; plain?: boolean; conditions?: string[] },
+	o: {
+		edits: boolean;
+		plain?: boolean;
+		reactCompiler?: boolean | string;
+		conditions?: string[];
+	},
 	absent = new Set<string>(),
 ): Promise<{ mocked: number; inputs: string[] }> => {
 	mkdirSync(out, { recursive: true });
 	const mocked = new Map<string, boolean>(); // module path -> mocked without a factory somewhere
 	const keys = new Map<string, Set<string>>(); // what the factories of a module no loader reads give it
 	const preloads = [...new Set(setups.flat())];
-	const ours = [...new Set([...preloads, ...files, ...replacers(cwd)])];
+	const manual = manualMocks(cwd);
+	const ours = [...new Set([...preloads, ...files, ...replacers(cwd), ...manual.files])];
+	for (const p of manual.packages.keys()) mocked.set(p, false);
+	// Bun's plugins a preload registers hold for the build too: such a preload exports the plugin as its default.
+	const plugins: any[] = [];
+	for (const p of preloads)
+		if (/\bplugin\(/.test(readFileSync(p, "utf8"))) {
+			const m = await import(p);
+			if (m.default?.setup) plugins.push(m.default);
+		}
+	// Where a project's plugin sends a name (a moduleNameMapper's stand-in): a mock of that name is a mock of that file.
+	const redirects: [RegExp, (a: any) => any][] = [];
+	for (const p of plugins)
+		p.setup({
+			onResolve: (o: any, to: any) => redirects.push([o.filter, to]),
+			onLoad: () => {},
+			onStart: () => {},
+			config: {},
+		});
+	const resolved = (spec: string, importer: string): string => {
+		for (const [filter, to] of redirects)
+			if (filter.test(spec)) {
+				const p = to({ path: spec, importer })?.path;
+				if (p) return p;
+			}
+		return Bun.resolveSync(spec, dirname(importer));
+	};
+	const asked = new Set<string>(); // the last part of each name a mock is written with
 	for (const f of ours) {
 		const src = readFileSync(f, "utf8");
 		for (const m of src.matchAll(MOCKS)) {
 			let p: string;
 			try {
-				p = Bun.resolveSync(m[3]!, dirname(f));
-			} catch (e) {
-				if (files.includes(f)) throw e;
+				p = resolved(m[3]!, f);
+				asked.add(basename(m[3]!, extname(m[3]!)));
+			} catch {
+				// (Also the text of a mock inside a string, as a lint rule's test holds it.)
 				continue;
 			}
 			mocked.set(
@@ -339,6 +468,7 @@ export const build = async (
 		rest = (list: string[]) => list.filter((p) => !OUR_PAGE.test(p));
 	const main = [
 		`import ${JSON.stringify(here + "/rt/bun-test.ts")}`,
+		...(o.edits ? [`import ${JSON.stringify(here + "/../core/memo.js")}`] : []),
 		...(page ? [`import ${JSON.stringify(here + "/rt/page.ts")}`] : []),
 		// One set-up is loaded as it stands; of several, each process loads its own before it takes a file.
 		...(setups.length > 1
@@ -362,6 +492,7 @@ export const build = async (
 	].join("\n");
 	writeFileSync(out + "/main.ts", main);
 	const own = new Set(ours);
+	useBabel(cwd);
 	const r = await Bun.build({
 		entrypoints: [out + "/main.ts"],
 		target: "bun",
@@ -373,11 +504,15 @@ export const build = async (
 		metafile: true,
 		env: "disable",
 		ignoreDCEAnnotations: true,
+		conditions: o.conditions,
 		// Without this `expect` prints a DOM element of the bundle only two levels deep, and one with React's fields on it
 		// with all they reach (5 GB a second). With names kept it prints as under `bun test`; why the engine's printer
 		// cares has not been found.
 		minify: { keepNames: true },
 		define: { "process.env.NODE_ENV": "process.env.NODE_ENV" },
+		reactCompiler: !!o.reactCompiler,
+		// (For the "bun" target the default is the server's form, which drops state setters.)
+		...(o.reactCompiler && { reactCompilerOutputMode: "client" }),
 		plugins: [
 			{
 				name: "testoise",
@@ -440,14 +575,14 @@ export const build = async (
 						b.onResolve(
 							{
 								filter: new RegExp(
-									`(^|/|\\.)(${stems.join("|")}|\\.|\\.\\.)(\\.\\w+)?/?$`,
+									`(^|/|\\.)(${[...new Set([...stems, ...[...asked].map((a) => a.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))])].join("|")}|\\.|\\.\\.)(\\.\\w+)?/?$`,
 								),
 							},
 							({ path, importer }: any) => {
 								if (!importer || importer.startsWith("mockable:")) return;
 								let p: string;
 								try {
-									p = Bun.resolveSync(path, dirname(importer));
+									p = resolved(path, importer);
 								} catch {
 									return;
 								}
@@ -456,50 +591,34 @@ export const build = async (
 									: undefined;
 							},
 						);
+					// A CommonJS module of getters: its importers read a name when they use it, as Jest's do, so a mock put in
+					// place later (a getter of its own among them) is what they get.
 					b.onLoad(
 						{ filter: /./, namespace: "mockable" },
 						({ path: wrap }: any) => {
-							const path = wrap.slice(5);
-							if (!CODE.test(path)) {
-								const all = [...(keys.get(path) ?? ["default"])];
-								return {
-									loader: "js",
-									resolveDir: dirname(path),
-									contents: [
-										`import { mockable } from ${JSON.stringify(here + "/rt/mocks.ts")}`,
-										...all.map((n, i) => `let v${i}`),
-										`export { ${all.map((n, i) => `v${i} as ${JSON.stringify(n)}`).join(", ")} }`,
-										`mockable(${JSON.stringify(path)}, {}, ${JSON.stringify(all)}, (m) => { ${all.map((n, i) => `v${i} = m[${JSON.stringify(n)}]`).join("; ")} })`,
-									].join("\n"),
-								};
-							}
-							const src = readFileSync(path, "utf8");
-							const all = [...exportsOf(path)];
-							// CommonJS: its importers read the object's properties when they use them, so a mock can write into a copy.
-							if (!/^\s*(import|export)\b/m.test(src))
-								return {
-									loader: "js",
-									resolveDir: dirname(path),
-									contents: [
-										`const real = require(${JSON.stringify(path + "?real")}), copy = typeof real === 'function' ? real : { ...real }`,
-										// (A copy of a module marked as one of ES modules stays marked: else its `default` is taken to be the copy.)
-										`if (real?.__esModule && copy !== real) Object.defineProperty(copy, '__esModule', { value: true })`,
-										`module.exports = copy`,
-										`require(${JSON.stringify(here + "/rt/mocks.ts")}).mockable(${JSON.stringify(path)}, real, Object.keys(real), (m) => Object.assign(copy, m))`,
-									].join("\n"),
-								};
+							const path = wrap.slice(5),
+								code = CODE.test(path),
+								stands = manual.packages.get(path),
+								byHand = stands ?? manual.beside.get(path);
+							const src = code ? readFileSync(path, "utf8") : "",
+								esm = !code || /^\s*(import|export)\b/m.test(src);
+							const names = !code
+								? [...(keys.get(path) ?? ["default"])]
+								: esm
+									? [
+											...new Set([
+												...exportsOf(path),
+												...(byHand ? exportsOf(byHand) : []),
+											]),
+										]
+									: null;
+							const real = code
+								? `() => require(${JSON.stringify(path + "?real")})`
+								: "() => ({})";
 							return {
 								loader: "js",
 								resolveDir: dirname(path),
-								contents: [
-									`import * as real from ${JSON.stringify(path + "?real")}`,
-									`import { mockable } from ${JSON.stringify(here + "/rt/mocks.ts")}`,
-									...all.map(
-										(n, i) => `let v${i} = real[${JSON.stringify(n)}]`,
-									),
-									`export { ${all.map((n, i) => `v${i} as ${JSON.stringify(n)}`).join(", ")} }`,
-									`mockable(${JSON.stringify(path)}, real, ${JSON.stringify(all)}, (m) => { ${all.map((n, i) => `v${i} = m[${JSON.stringify(n)}]`).join("; ")} })`,
-								].join("\n"),
+								contents: `require(${JSON.stringify(here + "/rt/mocks.ts")}).wrap(module, ${JSON.stringify(path)}, ${real}, ${JSON.stringify(names)}${stands ? `, () => require(${JSON.stringify(stands)})` : ""})`,
 							};
 						},
 					);
@@ -507,22 +626,14 @@ export const build = async (
 					// turn to MessageChannel, and a test would see its effects one turn of the loop later than in `bun test`.
 					const NODE_TIMERS =
 						/\(module && module\[requireString\]\)\.call\(\s*module,\s*"timers"\s*\)/;
-					b.onLoad(
-						{
-							filter:
-								/node_modules\/(react|react-dom|@emotion\/[^/]+)\/.*\.js$/,
-						},
-						({ path }: any) => {
-							const src = readFileSync(path, "utf8").replace(
-								NODE_TIMERS,
-								"({ setImmediate: globalThis.__testoiseImmediate })",
-							);
-							return {
-								loader: "js",
-								contents: o.edits ? edit(path, src) : src,
-							};
-						},
-					);
+					// The speed edits are written against this package's CommonJS files.
+					if (o.edits)
+						b.onResolve(
+							{ filter: /^@testing-library\/dom$/ },
+							({ path, importer }: any) => ({
+								path: createRequire(importer).resolve(path),
+							}),
+						);
 					b.onLoad({ filter: /\/dist\/dom\/page\.js$/ }, ({ path }: any) => ({
 						loader: "js",
 						contents: readFileSync(path, "utf8").replace(
@@ -543,16 +654,22 @@ export const build = async (
 							.replace("numberOfDFGCompiles(() => {}) === 1_000_000", "true"),
 					}));
 					// (A package that reads a file beside itself, as Vite does its package.json.)
+					// Packages: the speed edits, React's timers, and a place for `import.meta`.
 					b.onLoad(
-						{ filter: /node_modules\/.*\.m?[jt]s$/ },
+						{ filter: /node_modules\/.*\.[mc]?[jt]s$/ },
 						({ path }: any) => {
-							const src = readFileSync(path, "utf8");
-							return src.includes("import.meta.")
-								? {
-										loader: path.endsWith("ts") ? "ts" : "js",
-										contents: named(src, path),
-									}
-								: undefined;
+							const was = readFileSync(path, "utf8");
+							let src = was.replace(
+								NODE_TIMERS,
+								"({ setImmediate: globalThis.__testoiseImmediate })",
+							);
+							if (o.edits && !/\.[mc]?ts$/.test(path)) src = edit(path, src);
+							if (src.includes("import.meta.")) src = named(src, path);
+							if (src === was) return;
+							return {
+								loader: /\.[mc]?ts$/.test(path) ? "ts" : "js",
+								contents: src,
+							};
 						},
 					);
 					b.onLoad(
@@ -566,6 +683,15 @@ export const build = async (
 								return;
 							let src = readFileSync(path, "utf8");
 							const was = src;
+							const masked = own.has(path) ? maskTemplates(src) : null;
+							if (masked) src = masked.code;
+							if (
+								typeof o.reactCompiler === "string" &&
+								(!path.startsWith(resolve(cwd, o.reactCompiler) + "/") ||
+									TEST.test(path) ||
+									path.includes("/__mocks__/"))
+							)
+								src = '"use no memo";' + src;
 							if (own.has(path)) src = lookups(src, path);
 							src = src.replace(
 								/(\bfrom\s*|\brequire\(\s*|\bimport\(\s*|\bimport\s+)(["'])(bun:test|@jest\/globals|vitest)\2/g,
@@ -585,19 +711,49 @@ export const build = async (
 											),
 											`__testoiseSpy(${JSON.stringify(p)},`,
 										) + `\n;import ${JSON.stringify(spec)}\n`;
+								const real = (spec: string) =>
+									JSON.stringify(
+										Bun.resolveSync(spec, dirname(path)) + "?real",
+									);
 								src = mocksFirst(src)
-									.replace(MOCKS, (all, fn, q, spec) =>
+									// `jest.mock(x)` without a factory: the file in `__mocks__`, or an automatic mock.
+									.replace(
+										/(?<![\w$]|(?<!\.\.)\.)(?:jest|vi)\.mock\(\s*(["'])([^"'\n]+)\1\s*,?\s*\)/g,
+										kept((_, q, spec) => {
+											const p = Bun.resolveSync(spec, dirname(path)),
+												by = manual.beside.get(p) ?? manual.packages.get(p);
+											return `__testoiseAuto(${abs(spec)}, () => require(${real(spec)})${by ? `, () => require(${JSON.stringify(by)})` : ""})`;
+										}),
+									)
+									.replace(MOCKS, kept((all, fn, q, spec) =>
 										fn === "doMock"
 											? `__testoiseMock(${abs(spec)}`
-											: `__testoiseMock(${abs(spec)}, () => import(${JSON.stringify(Bun.resolveSync(spec, dirname(path)) + "?real")})`,
+											: `__testoiseMock(${abs(spec)}, () => require(${real(spec)})`,
+									))
+									.replace(
+										/(?<![\w$]|(?<!\.\.)\.)(?:jest\.unmock|jest\.dontMock|vi\.unmock)\(\s*(["'])([^"'\n]+)\1/g,
+										kept((_, q, spec) => `__testoiseUnmock(${abs(spec)}`),
+									)
+									.replace(
+										/(?<![\w$]|(?<!\.\.)\.)jest\.requireMock(?:<[\s\S]{0,200}?>)?\s*\(\s*(["'])([^"'\n]+)\1/g,
+										kept((_, q, spec) =>
+											`__testoiseRequired(require(${abs(spec)})`),
 									)
 									.replace(
 										ACTUAL,
-										(all, q, spec) =>
-											`__testoiseActual(require(${JSON.stringify(Bun.resolveSync(spec, dirname(path)) + "?real")})`,
+										kept((all, q, spec) =>
+											`__testoiseActual(require(${JSON.stringify(Bun.resolveSync(spec, dirname(path)) + "?real")})`),
 									);
 							}
+							if (masked) src = masked.back(src);
+							// (The rewrites read text, not code: a test of a lint rule holds mocks inside strings. A file they break
+							// is taken as it was written.)
+							if (own.has(path) && src !== was && !parses(src, path)) src = was;
 							src = placed(src, path);
+							src = contexts(src, path, cwd);
+							// A second copy of each function, which tells what a style read (core/memo.js keeps the style by that).
+							if (o.edits && !own.has(path) && !TEST.test(path) && !path.includes("/__mocks__/"))
+								src = twins(src);
 							if (src === was) return;
 							return {
 								loader: extname(path).slice(1).replace(/^[mc]/, "") as any,
@@ -607,6 +763,7 @@ export const build = async (
 					);
 				},
 			},
+			...plugins,
 		],
 	} as any);
 	const missing = r.logs
@@ -621,10 +778,14 @@ export const build = async (
 		throw new Error(
 			r.logs
 				.filter((x: any) => x.level === "error")
-				.map(String)
+				.map(
+					(x: any) =>
+						String(x).split("\n")[0] +
+						(x.position ? ` in ${x.position.file}:${x.position.line}: ${x.position.lineText?.slice(0, 120)}` : ""),
+				)
 				.join("\n") || r.logs.map(String).join("\n"),
 		);
-	writeFileSync(out + "/main.js", await r.outputs[0]!.text());
+	writeFileSync(out + "/main.js", liveDefaults(await r.outputs[0]!.text()));
 	{
 		const map = JSON.parse(
 			await r.outputs.find((x: any) => x.kind === "sourcemap")!.text(),
@@ -675,7 +836,11 @@ if (import.meta.main) {
 			),
 		);
 	} catch (e: any) {
-		process.stdout.write(String(e?.message ?? e).split("\n")[0]!);
+		const at = e?.errors?.[0]?.position ?? e?.position;
+		process.stdout.write(
+			String(e?.errors?.[0]?.message ?? e?.message ?? e).split("\n")[0]! +
+				(at ? ` in ${at.file}:${at.line}` : ""),
+		);
 		process.exit(1);
 	}
 }

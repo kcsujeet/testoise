@@ -387,6 +387,18 @@ export const run = async (
 			const before = counted.calls;
 			await files[file]!();
 			collect(state.root);
+			// (How many tests the file has declared: what is reported has to come to that, or cli.ts says so.)
+			const declared = (b: Block): [number, boolean] =>
+				b.kids.reduce<[number, boolean]>(
+					([n, only], k) => {
+						if (!("kids" in k)) return [n + 1, only || !!k.only];
+						const [m, o] = declared(k);
+						return [n + m, only || o || !!k.only];
+					},
+					[0, false],
+				);
+			const [tests, only] = declared(state.root);
+			out.declared = only || flags.only || flags.pattern ? 0 : tests;
 			await runFile(
 				state.root,
 				out,
