@@ -363,19 +363,24 @@ const listen = (env: any) => {
 		return ours?.then ? ours.then(() => rest) : rest;
 	};
 };
-// Jest loads its runtime right after the environment. On our page it gets the one that keeps packages loaded; an
-// environment of another kind in the same worker gets Jest's own.
+// Jest loads its runtime right after the environment. On our page it gets the one that keeps packages loaded, and the
+// other files of the same project get it too (`@jest-environment node`). A project on another environment, in the same
+// worker, keeps Jest's own.
 {
 	const ours = createRequire(__filename)("./runtime.cjs").default,
 		theirs = jestRuntime.exports.default;
 	if (!theirs.__testoise) {
+		const projects = new Set<string>();
 		const either: any = new Proxy(theirs, {
 			get: (of, key, by) =>
 				key === "__testoise" ? true : Reflect.get(of, key, by),
 			construct(of, args, by) {
-				const page = args[1] instanceof PageEnvironment,
-					its = page ? ours : of;
-				if (page) listen(args[1]);
+				const { id } = args[0];
+				if (args[1] instanceof PageEnvironment) {
+					projects.add(id);
+					listen(args[1]);
+				}
+				const its = projects.has(id) ? ours : of;
 				return Reflect.construct(its, args, by === either ? its : by);
 			},
 		});
