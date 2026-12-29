@@ -805,11 +805,20 @@ const paint = () => {
 	// user-event is such a row). Here the steps are quick: a frame's time has come after a third of it, as for every
 	// short wait, or after two rounds of zero timers, whichever is first.
 	const g = globalThis as any;
-	if (nested <= QUICK_FRAMES && rounds++ < ROUNDS && g.__queuedBefore?.(ahead))
+	// (in a round after the first, any zero timer holds it: one that ran has asked for it)
+	if (
+		nested <= QUICK_FRAMES &&
+		rounds < ROUNDS &&
+		g.__queuedBefore?.(rounds ? Infinity : ahead)
+	) {
+		rounds++;
 		return void later(paint, 0);
+	}
 	const left = Math.max(0, due - time());
-	// A longer timer that is due before the frame comes first, also when it was set after the frame was asked for.
-	if (g.__dueBy?.(due)) return void later(paint, left);
+	// A longer timer that is due before the frame comes first, also when it was set after the frame was asked for. Not while
+	// zero timers keep coming: a slower DOM is still in that row when the frame falls, and waiting would put it after.
+	if (!g.__queuedBefore?.(Infinity) && g.__dueBy?.(due))
+		return void later(paint, left);
 	// The clock comes along, so that what is asked for next is counted from this frame.
 	if (left > 0) g.__skip?.(left);
 	const all = asked;

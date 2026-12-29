@@ -41,6 +41,22 @@ it("draws the next frame of a loop while a quick test is still busy", async () =
 	expect(took).toBeLessThan((performance.now() - date) * 0.9);
 });
 
+// A click by user-event is a row of zero timers. A slower DOM is still in it when the frame's time comes.
+it("draws a frame in a row of zero timers although a longer timer is due before it", async () => {
+	let drawn = false;
+	const id = requestAnimationFrame(() => {
+		drawn = true;
+	});
+	const longer = setTimeout(() => {}, 12);
+	// The row starts late enough that the frame no longer counts its timers as asked for before it.
+	const end = real() + 7;
+	while (real() < end);
+	for (let i = 0; i < 4; i++) await new Promise((done) => setTimeout(done));
+	cancelAnimationFrame(id);
+	clearTimeout(longer);
+	expect(drawn).toBe(true);
+});
+
 it("leaves a longer wait alone while there is work", async () => {
 	let over = false;
 	const id = setTimeout(() => {
