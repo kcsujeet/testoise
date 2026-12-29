@@ -95,41 +95,6 @@ const EDITS: [string, RegExp, Edit[]][] = [
 ];
 // A rule that goes into the sheet of a tag already on the page changes nothing anyone can see until that sheet is read,
 // so Emotion's own work for it (stylis: reading, prefixing, writing out) waits until then. Only with Emotion's own plugins.
-// A style that was worked out is used again when everything it was worked out from reads the same (the program's memo.js).
-const REMEMBER: Edit[] = [
-	[
-		/var Styled = react\.withEmotionCache\(/,
-		() =>
-			`var __memo = typeof __M === 'object' ? __M.make() : void 0; var Styled = react.withEmotionCache(`,
-	],
-	[
-		/var mergedProps = props;\s*if \(props\.theme == null\) \{[\s\S]*?mergedProps\.theme = React__namespace\.useContext\(react\.ThemeContext\);\s*\}(\s*if \(typeof props\.className === 'string'\) \{[\s\S]*?)var serialized = serialize\.serializeStyles\(styles\.concat\(classInterpolations\), cache\.registered, mergedProps\);/,
-		(_: string, names: string) => `var theme = props.theme, own = theme != null;
-      if (!own) theme = React__namespace.useContext(react.ThemeContext);
-      ${names}var __ci = classInterpolations.length === 0 ? "" : classInterpolations.join("\\u0001");
-      var serialized = __memo ? __M.find(__memo, props, theme, cache, __ci, serialize.serializeStyles) : undefined;
-      if (serialized === undefined) {
-        var mergedProps = props;
-        if (!own) { mergedProps = {}; for (var key in props) mergedProps[key] = props[key]; mergedProps.theme = theme; }
-        serialized = serialize.serializeStyles(styles.concat(classInterpolations), cache.registered, mergedProps);
-        if (__memo) __M.record(__memo, styles, __ci, classInterpolations, mergedProps, theme, cache, serialized, serialize.serializeStyles);
-      }`,
-	],
-];
-EDITS.push([
-	"remember",
-	/@emotion\/styled\/base\/dist\/emotion-styled-base\.browser\.cjs\.js$/,
-	REMEMBER,
-]);
-// Emotion's `css` only puts its arguments together: a style function may call it.
-EDITS.push([
-	"css",
-	/@emotion\/react\/dist\/emotion-react\.browser\.cjs\.js$/,
-	[
-		(s: string) =>
-			s + "\n;typeof __M === 'object' && __M.trust(exports.css);\n",
-	],
-]);
 EDITS.push([
 	"later",
 	/@emotion\/cache\/dist\/emotion-cache\.browser\.cjs\.js$/,
