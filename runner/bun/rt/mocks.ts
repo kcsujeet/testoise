@@ -11,6 +11,8 @@ type Entry = {
 const known = new Map<string, Entry>(),
 	given = new Map<string, any>(), // what a factory or a `__mocks__` file returned
 	wholes = new Set<string>(),
+	// (Mocked before it was loaded: under `bun test` such a module is what the factory gave, and the next mock of it too.)
+	fresh = new Set<string>(),
 	unmocked = new Set<string>(),
 	// A mock is made when its module is first loaded, as Jest makes it at the first `require`.
 	pending = new Map<string, (load: () => any) => void>();
@@ -85,8 +87,10 @@ export const wrap = (
 	};
 	known.set(path, e);
 	e.add(names);
-	if (given.has(path)) set(e, given.get(path), wholes.has(path));
-	else {
+	if (given.has(path)) {
+		fresh.add(path);
+		set(e, given.get(path), true);
+	} else {
 		const real = realOf(e);
 		if (open) e.add(Object.keys(real));
 	}
@@ -132,7 +136,7 @@ const put = (path: string, m: any, whole: boolean) => {
 	whole ? wholes.add(path) : wholes.delete(path);
 	const e = known.get(path);
 	if (e) {
-		set(e, m, whole);
+		set(e, m, whole || fresh.has(path));
 		takeAgain();
 	}
 };

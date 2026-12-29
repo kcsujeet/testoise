@@ -8,6 +8,18 @@ echo 'export * from "./index.js"' > node_modules/both/index.mjs
 echo '{"name":"user","main":"index.js"}' > node_modules/user/package.json
 echo 'const both = require("both"); exports.say = () => both.hello() + both.a' > node_modules/user/index.js
 echo '{"name":"p"}' > package.json
+# (A set-up file that mocks a package before anything has loaded it.)
+mkdir -p node_modules/early
+echo '{"name":"early","type":"module","main":"i.js"}' > node_modules/early/package.json
+echo 'export const one = 1; export const two = 2' > node_modules/early/i.js
+printf '[test]\npreload = ["./setup.ts"]\n' > bunfig.toml
+printf 'import {jest} from "bun:test"\njest.mock("early", () => ({ ...jest.requireActual("early") }))\nimport "early"\n' > setup.ts
+cat > d.test.ts <<'E'
+import {test, expect, jest} from 'bun:test'
+import * as early from 'early'
+jest.mock('early', () => ({one: 10}))
+test('a second mock of it is all of it', () => { expect([early.one, early.two]).toEqual([10, undefined]) })
+E
 cat > a.test.ts <<'E'
 import {test, expect, jest} from 'bun:test'
 import {a, hello} from 'both'
