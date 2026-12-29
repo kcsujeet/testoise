@@ -278,9 +278,12 @@ const settings = [
 const current = () => {
 	try {
 		const was = JSON.parse(readFileSync(out + "/inputs.json", "utf8"));
+		const has = new Set(was.files);
 		return (
 			was.bun === bun &&
 			was.tests === inputs &&
+			// (A program built with TESTOISE_ONLY holds only the files that run asked for.)
+			compiled.every((f) => has.has(f)) &&
 			was.stamp.join("\n") === stamp(was.paths).join("\n")
 		);
 	} catch {
@@ -357,6 +360,7 @@ const build = async (free: () => void) => {
 		JSON.stringify({
 			bun,
 			tests: inputs,
+			files: compiled,
 			paths,
 			stamp: stamp(paths),
 		}),
