@@ -27,9 +27,9 @@ const shape = (m: any) =>
 	m === null || (typeof m !== "object" && typeof m !== "function")
 		? { default: m }
 		: typeof m === "function" ||
-	(m && typeof m === "object" && !("default" in m) && !m.__esModule)
-		? Object.create(m, { default: { value: m, enumerable: true } })
-		: m;
+				(m && typeof m === "object" && !("default" in m) && !m.__esModule)
+			? Object.create(m, { default: { value: m, enumerable: true } })
+			: m;
 const set = (e: Entry, m: any, whole: boolean) => {
 	e.now = m === undefined ? undefined : shape(m);
 	e.whole = whole;
@@ -60,8 +60,7 @@ export const wrap = (
 		names = Object.keys(real);
 		if (real.__esModule && !names.includes("__esModule"))
 			Object.defineProperty(module.exports, "__esModule", { value: true });
-	} else
-		Object.defineProperty(module.exports, "__esModule", { value: true });
+	} else Object.defineProperty(module.exports, "__esModule", { value: true });
 	const out = module.exports;
 	const e: Entry = {
 		load,
@@ -201,6 +200,11 @@ const takeAgain = () => takers.forEach((take) => take());
 	name: string,
 	access?: "get" | "set",
 ) => {
+	// (As `bun test` does: a module's names are not accessors.)
+	if (access)
+		throw new TypeError(
+			`Cannot spy on the ${access}ter of the \`${name}\` export because the exports of a module namespace object are not accessors`,
+		);
 	const e = known.get(path)!,
 		was =
 			name in e.over
@@ -212,25 +216,12 @@ const takeAgain = () => takers.forEach((take) => take());
 		before = name in e.over ? e.over[name] : undefined,
 		had = name in e.over;
 	// (As `bun test` does: a second spy on it is the first one, whose restore gives the real one back.)
-	if (!access && live.has(was)) return was;
-	// (A getter or setter is spied on as one: the holder gets an accessor, and so does what the wrapper reads.)
-	if (access)
-		Object.defineProperty(holder, name, {
-			configurable: true,
-			get: () => was,
-			set: () => {},
-		});
+	if (live.has(was)) return was;
 	const spy = import.meta
 			.require(["bun", "test"].join(":"))
-			.spyOn(holder, name, ...(access ? [access] : [])),
+			.spyOn(holder, name),
 		put = () => {
-			if (access)
-				Object.defineProperty(e.over, name, {
-					configurable: true,
-					enumerable: true,
-					get: () => holder[name],
-				});
-			else e.over[name] = holder[name];
+			e.over[name] = holder[name];
 		};
 	put();
 	takeAgain();

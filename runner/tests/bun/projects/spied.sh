@@ -40,4 +40,5 @@ test('spied again', () => { expect(call()).toBe('spy') })
 test('reset', () => { jest.resetAllMocks(); expect(call()).toBe(undefined) })
 test('after a reset', () => { expect(call()).toBe('spy'); jest.restoreAllMocks(); expect(call()).toBe('real') })
 test('last', () => { expect(call()).toBe('spy') })
+test('a name is not an accessor', () => { expect(() => jest.spyOn(ns, 'greet', 'get')).toThrow('Cannot spy on the getter of the `greet` export') })
 E
