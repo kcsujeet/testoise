@@ -167,7 +167,8 @@ const MOCKS =
 	/(?<![\w$]|(?<!\.\.)\.)(?:jest|mock|vi)\.(mock|module|doMock)\(\s*(["'])([^"'\n]+)\2/g;
 // A mock has to be in place before the modules it is for are loaded: as Jest's transform does, a file's `jest.mock` calls
 // are moved above its imports, and those become `await import` calls where they stand, so that they run after the mocks.
-// A name taken from an `await import` is a copy: for the modules in `spied` it is taken again after each spy and restore.
+// A name taken from an `await import` is a copy: for the modules in `spied`, and those the file mocks, it is taken again
+// after each spy, restore and mock.
 const mocksFirst = (src: string, spied: Set<string>): string => {
 	// (Bun's own `mock.module` stays where it is, as under `bun test`.)
 	const calls = [
@@ -175,6 +176,7 @@ const mocksFirst = (src: string, spied: Set<string>): string => {
 	];
 	const bun = [...src.matchAll(/^mock\.module\(/gm)];
 	if (!calls.length && !bun.length) return src;
+	for (const m of src.matchAll(MOCKS)) spied.add(m[3]!);
 	const ends = (text: string, from: number) => {
 		const eol = text.indexOf("\n", from);
 		if (eol < 0) return text.length;

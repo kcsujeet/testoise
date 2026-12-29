@@ -132,7 +132,10 @@ const put = (path: string, m: any, whole: boolean) => {
 	unmocked.delete(path);
 	whole ? wholes.add(path) : wholes.delete(path);
 	const e = known.get(path);
-	if (e) set(e, m, whole);
+	if (e) {
+		set(e, m, whole);
+		takeAgain();
+	}
 };
 const forget = (path: string) => {
 	pending.delete(path);
