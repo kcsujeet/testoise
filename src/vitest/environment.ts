@@ -108,7 +108,7 @@ export default {
 				Object.getOwnPropertyDescriptor(g, k)!,
 			]),
 		);
-		editPackages(o.testoise?.speedEdits !== false);
+		editPackages(o.testoise?.speedEdits === true);
 		const performance = ownPerf();
 		for (const k of [
 			"navigator",

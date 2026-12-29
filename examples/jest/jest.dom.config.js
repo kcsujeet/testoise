@@ -5,6 +5,8 @@ import config from "./jest.config.js";
 const page = {
 	...config,
 	...preset.default,
+	// So the examples cover the speed edits too.
+	testEnvironmentOptions: { ...config.testEnvironmentOptions, speedEdits: true },
 	testPathIgnorePatterns: ["/node_modules/", "own-environment"],
 };
 

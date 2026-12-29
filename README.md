@@ -175,11 +175,11 @@ React's suite is the exception. 32 of its 7,389 tests only pass on the older jsd
 
 ### Switches
 
-Each one turns off a shortcut. In Jest they go in `testEnvironmentOptions`, in Vitest in the second argument (`withTestoiseDom(config, { realTime: true })`), in Bun in `startTestoiseDom`.
+Each one turns off a shortcut, except `speedEdits`, which turns one on. In Jest they go in `testEnvironmentOptions`, in Vitest in the second argument (`withTestoiseDom(config, { realTime: true })`), in Bun in `startTestoiseDom`.
 
 | Switch | What it does | When to use it |
 | --- | --- | --- |
-| `speedEdits: false` | React and Emotion run exactly as published | A test reads `<Profiler>` times (they are 0 otherwise), or you need the component that caused a React warning |
+| `speedEdits: true` | Small speed edits to React, Emotion, user-event, testing-library and other popular packages as they load. Off by default | You want more speed and accept that tests run edited copies: `<Profiler>` times read 0, and React warnings lose the component that caused them |
 | `keepPackages: false` | Every test file loads its packages again (Jest and Vitest; Bun always does) | A test passes alone but fails after another file |
 | `realTime: true` | Timers take their full time | A test talks to a real server, or measures time |
 

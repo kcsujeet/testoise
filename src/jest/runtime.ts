@@ -188,7 +188,7 @@ export default class FastRuntime extends BaseRuntime {
 				(s = new Store(this.sharedBy(a[0], env.exportConditions?.()))),
 			);
 		this.s = s;
-		this.edits = a[0].testEnvironmentOptions?.speedEdits !== false;
+		this.edits = a[0].testEnvironmentOptions?.speedEdits === true;
 		this.keep = !!page;
 		this.stack = [];
 		this.mocked = [];

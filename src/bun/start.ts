@@ -119,7 +119,7 @@ export const startTestoiseDom = (options: PageOptions = {}) => {
 		configurable: true,
 		get: () => Math.abs(now() - began - real()) > 1000,
 	});
-	if (options.speedEdits !== false)
+	if (options.speedEdits)
 		Bun.plugin({
 			name: "testoise",
 			setup: (build) => {

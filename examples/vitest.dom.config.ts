@@ -30,7 +30,8 @@ const page = (name: string, exclude: string[] = [], options?: DomOptions) => ({
 export default defineConfig({
 	test: {
 		projects: [
-			page("page"),
+			// `speedEdits`, so the examples cover them too.
+			page("page", [], { speedEdits: true }),
 			page("page, no shortcuts", ["**/short-waits*"], {
 				speedEdits: false,
 				keepPackages: false,

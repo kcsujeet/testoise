@@ -18,7 +18,7 @@ import { EDITS_USER_EVENT } from "./edits-user-event";
 // Small edits to React and Emotion, made as they load. They save time and change two things a test could see:
 // - `<Profiler>` times read 0.
 // - React's warnings lose the "owner" part of their stack.
-// Turn them off with `testEnvironmentOptions: { speedEdits: false }`.
+// Off unless asked for, so tests run packages as published: `testEnvironmentOptions: { speedEdits: true }`.
 // An edit that no longer matches a new version is skipped and said once: tests get slower, not wrong.
 // The same package without work that only words a warning better.
 // React's element, made by a class: the fields nobody lists stay hidden, in private ones, instead of being defined one by one each time.
