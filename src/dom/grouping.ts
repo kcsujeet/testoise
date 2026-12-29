@@ -4,6 +4,11 @@
 // are paid once for both. A formatter that is used often goes back to its own.
 const OFTEN = 200;
 
+// A file that goes through every locale makes a hundred thousand formatters. What each holds is the engine's own memory,
+// which its collector does not count: left alone it piles up to hundreds of MB. So no more than this many are kept, and
+// under Bun the collector is asked to run as they are let go.
+const KEPT = 4096;
+
 export const grouping = (
 	F: any,
 	map: Map<string, any>,
@@ -104,6 +109,10 @@ export const grouping = (
 		f = table?.known
 			? Object.create(proto)
 			: Reflect.construct(F, [l, o], target);
+		if (map.size >= KEPT) {
+			map.clear();
+			(globalThis as any).Bun?.gc(true);
+		}
 		map.set(k, f);
 		// Only for options whose every member is in the object itself, so that a copy of it says the same.
 		const grouped = !(

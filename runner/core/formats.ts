@@ -4,7 +4,6 @@
 import {
 	appendFileSync,
 	readdirSync,
-	readFileSync,
 	renameSync,
 	writeFileSync,
 } from "node:fs";
@@ -54,6 +53,9 @@ type Table = {
 	records: Buffer;
 	outputs: Buffer;
 };
+// What a copy has learnt and not yet written, in characters: then it goes to the journal. One file can make a hundred
+// thousand formatters, and all they wrote would be held until it ends.
+const HELD = 1e6;
 const hash = (s: string) => {
 	let h = 0x811c9dc5;
 	for (let i = 0; i < s.length; i++)
@@ -144,7 +146,35 @@ export const serve = (file: string, dir: string) => {
 			out[j] = { type: m[j]!.type, value: m[j]!.value };
 		return out as { type: string; value: string }[];
 	};
-	let news = new Map<string, Record<string, string>>();
+	let news = new Map<string, Record<string, string>>(),
+		held = 0;
+	const append = appendFileSync;
+	// What was learnt since the last call, to the journal.
+	const write = () => {
+		if (!news.size) return;
+		let out = "";
+		// (the key and the values apart, so that the merge can read the one without the other: JSON holds no tab)
+		for (const [key, values] of news)
+			out += JSON.stringify(key) + "\t" + JSON.stringify(values) + "\n";
+		const journal = `${dir}/formats-${process.pid}.log`;
+		append(journal, (Bun.file(journal).size ? "" : id + "\n") + out);
+		news = new Map();
+		held = 0;
+	};
+	// (Looked up each time, never held on to: a formatter lives as long as its file, what it learnt only until written.)
+	const noted = (key: string) => {
+		let values = news.get(key);
+		if (!values) {
+			news.set(key, (values = Object.create(null) as Record<string, string>));
+			held += key.length;
+		}
+		return values;
+	};
+	const note = (values: Record<string, string>, v: string, text: string) => {
+		values[v] = text;
+		held += v.length + text.length;
+		if (held > HELD) write();
+	};
 	// A file makes the same formatter again and again: its record is read from the table once.
 	const records = new Map<string, Record<string, number> | undefined>();
 	(globalThis as any)[Symbol.for("testoise.formats")] = {
@@ -153,13 +183,12 @@ export const serve = (file: string, dir: string) => {
 			let found = records.get(key);
 			if (found === undefined && table && !records.has(key))
 				records.set(key, (found = recordOf(table, key)));
-			let added = news.get(key);
 			// More values than this: a formatter that is used that much is worth building.
 			let room = 64;
 			return {
-				known: found !== undefined || added !== undefined,
+				known: found !== undefined || news.has(key),
 				get(value: string) {
-					const text = added?.[value];
+					const text = news.get(key)?.[value];
 					if (text !== undefined) return parts(text);
 					if (!found || !Object.prototype.hasOwnProperty.call(found, value))
 						return;
@@ -182,7 +211,7 @@ export const serve = (file: string, dir: string) => {
 				// What `resolvedOptions` gives: strings, numbers and booleans, the locale first. Kept in two halves: many locales share the second.
 				options() {
 					const of = (v: string) =>
-							added?.[v] ??
+							news.get(key)?.[v] ??
 							(found && has(found, v) ? output(table!, found[v]!) : undefined),
 						rest = of(OPTIONS);
 					return rest === undefined
@@ -205,60 +234,65 @@ export const serve = (file: string, dir: string) => {
 						)
 					)
 						return;
-					if (!added)
-						news.set(
-							key,
-							(added = Object.create(null) as Record<string, string>),
-						);
-					added[LOCALE] = locale;
-					added[OPTIONS] = text;
+					const values = noted(key);
+					values[LOCALE] = locale;
+					note(values, OPTIONS, text);
 				},
 				add(value: string, made: { type: string; value: string }[]) {
-					if (!added)
-						news.set(
-							key,
-							(added = Object.create(null) as Record<string, string>),
-						);
 					if (room-- <= 0) return;
 					let text = "";
 					for (let i = 0; i < made.length; i++)
 						text +=
 							(i ? "\u0001" : "") + made[i]!.type + "\u0002" + made[i]!.value;
 					// (the engine cuts some digits of two halves apart: such text would not survive the file)
-					if (text.isWellFormed()) added[value] = text;
+					if (text.isWellFormed()) note(noted(key), value, text);
 				},
 			};
 		},
 	};
-	// What was learnt since the last call, to the journal (the memory it is in may be put back after this).
-	return () => {
-		if (!news.size) return;
-		let out = "";
-		for (const [key, values] of news)
-			out += JSON.stringify([key, values]) + "\n";
-		const journal = `${dir}/formats-${process.pid}.log`;
-		appendFileSync(journal, (Bun.file(journal).size ? "" : id + "\n") + out);
-		news = new Map();
-	};
+	// Called after each file (the memory this is in may be put back after that).
+	return write;
 };
 
 // In the launcher, after the copies: the journals and the old table become the new one, newest first up to the limit.
 export const merge = (file: string, dir: string) => {
 	const names = readdirSync(dir).filter((n) => /^formats-\d+\.log$/.test(n));
 	if (!names.length) return;
-	const records = new Map<string, Record<string, string>>(),
-		limit = 1e6 * +(process.env.TESTOISE_FORMATS_MB || 256);
+	const limit = 1e6 * +(process.env.TESTOISE_FORMATS_MB || 256);
+	// Only where each formatter's values are: all at once, parsed, they would take twenty times the journals' size.
+	const spots = new Map<string, number[]>(),
+		journals: Buffer[] = [];
 	let id = "";
+	const valuesAt = (j: number, from: number, to: number) =>
+		JSON.parse(journals[j]!.toString("utf8", from, to)) as Record<
+			string,
+			string
+		>;
 	for (const name of names) {
-		const lines = readFileSync(`${dir}/${name}`, "utf8").split("\n");
-		id = lines[0]!;
-		for (let i = 1; i < lines.length; i++)
-			if (lines[i]) {
-				const [key, values] = JSON.parse(lines[i]!);
-				const had = records.get(key);
-				if (had) Object.assign(had, values);
-				else records.set(key, Object.assign(Object.create(null), values));
-			}
+		const map = Bun.mmap(`${dir}/${name}`, { shared: true }),
+			all = Buffer.from(map.buffer, map.byteOffset, map.byteLength),
+			j = journals.push(all) - 1;
+		let from = all.indexOf(10) + 1;
+		id = all.toString("utf8", 0, from - 1);
+		for (let to; (to = all.indexOf(10, from)) >= 0; from = to + 1) {
+			const tab = all.indexOf(9, from),
+				key = JSON.parse(all.toString("utf8", from, tab)) as string;
+			const had = spots.get(key);
+			if (had) had.push(j, tab + 1, to);
+			else spots.set(key, [j, tab + 1, to]);
+		}
+	}
+	const old = read(file, id);
+	// Too little to be worth writing the whole table again (a value that is new on every run, say).
+	if (old) {
+		const enough = +(process.env.TESTOISE_FORMATS_MIN ?? 200);
+		let learnt = 0;
+		for (const at of spots.values()) {
+			for (let i = 0; i < at.length && learnt < enough; i += 3)
+				learnt += Object.keys(valuesAt(at[i]!, at[i + 1]!, at[i + 2]!)).length;
+			if (learnt >= enough) break;
+		}
+		if (learnt < enough) return;
 	}
 	const outputs = new Map<string, number>(),
 		texts: string[] = [],
@@ -281,72 +315,59 @@ export const merge = (file: string, dir: string) => {
 		size += text.length + 8;
 		made.push({ h: hash(key), text });
 	};
-	const old = read(file, id);
-	const added = [...records];
-	// Too little to be worth writing the whole table again (a value that is new on every run, say).
-	if (
-		old &&
-		Object.values(Object.fromEntries(records)).reduce(
-			(n, v) => n + Object.keys(v).length,
-			0,
-		) < +(process.env.TESTOISE_FORMATS_MIN ?? 200)
-	)
-		return;
-	if (old)
-		for (let i = 0; i < old.n; i++) {
-			const text = old.records.toString("utf8", old.at[i]!, old.at[i + 1]!),
-				end = text.indexOf("\n"),
-				key = text.slice(0, end),
-				now = records.get(key);
-			// (an old record of a formatter that learnt something: joined with it)
-			if (now)
-				for (const [v, o] of Object.entries(
-					JSON.parse(text.slice(end + 1)) as Record<string, number>,
-				))
-					now[v] ??= output(old, o);
-		}
-	for (const [key, values] of added) put(key, values);
+	const valuesOf = (t: Table, ids: Record<string, number>) => {
+		const values: Record<string, string> = Object.create(null);
+		for (const v in ids) values[v] = output(t, ids[v]!);
+		return values;
+	};
+	for (const [key, at] of spots) {
+		// (an old record of a formatter that learnt something: joined with it, what is newer first)
+		const was = old && recordOf(old, key),
+			values: Record<string, string> = was
+				? valuesOf(old!, was)
+				: Object.create(null);
+		for (let i = 0; i < at.length; i += 3)
+			Object.assign(values, valuesAt(at[i]!, at[i + 1]!, at[i + 2]!));
+		put(key, values);
+		// (What was parsed is garbage by now, and the engine would let it pile up to several times what is kept.)
+		if (!(made.length % 8192)) Bun.gc(true);
+	}
 	if (old)
 		for (let i = 0; i < old.n && size <= limit; i++) {
 			const text = old.records.toString("utf8", old.at[i]!, old.at[i + 1]!),
 				end = text.indexOf("\n"),
 				key = text.slice(0, end);
-			if (records.has(key)) continue;
-			const values: Record<string, string> = Object.create(null);
-			for (const [v, o] of Object.entries(
-				JSON.parse(text.slice(end + 1)) as Record<string, number>,
-			))
-				values[v] = output(old, o);
-			put(key, values);
+			if (spots.has(key)) continue;
+			put(key, valuesOf(old, JSON.parse(text.slice(end + 1))));
+			if (!(made.length % 8192)) Bun.gc(true);
 		}
 	made.sort((a, b) => a.h - b.h);
 	const n = made.length,
 		m = texts.length,
 		words = new Uint32Array(3 * n + 2 + m - n);
-	const rec = made.map((r) => Buffer.from(r.text)),
-		out = texts.map((t) => Buffer.from(t));
 	let at = 0;
 	made.forEach((r, i) => {
 		words[i] = r.h;
 		words[n + i] = at;
-		at += rec[i]!.length;
+		at += Buffer.byteLength(r.text);
 	});
 	words[2 * n] = at;
+	const records = at;
 	at = 0;
-	out.forEach((b, i) => {
+	texts.forEach((t, i) => {
 		words[2 * n + 1 + i] = at;
-		at += b.length;
+		at += Buffer.byteLength(t);
 	});
 	words[2 * n + 1 + m] = at;
-	const body = Buffer.concat([Buffer.from(words.buffer), ...rec, ...out]);
+	// (written in one buffer: a list of one per record would take several times the table's size)
+	const body = Buffer.allocUnsafe(4 * words.length + records + at);
+	body.set(new Uint8Array(words.buffer));
+	let to = 4 * words.length;
+	for (const r of made) to += body.write(r.text, to);
+	for (const t of texts) to += body.write(t, to);
 	const tmp = `${file}.${process.pid}`;
 	const head = JSON.stringify({ id, n, m, sum: String(Bun.hash(body)) });
-	writeFileSync(
-		tmp,
-		Buffer.concat([
-			Buffer.from(head + " ".repeat(3 - (head.length % 4)) + "\n"),
-			body,
-		]),
-	);
+	writeFileSync(tmp, head + " ".repeat(3 - (head.length % 4)) + "\n");
+	appendFileSync(tmp, body);
 	renameSync(tmp, file);
 };
