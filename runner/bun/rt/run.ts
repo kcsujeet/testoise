@@ -162,6 +162,35 @@ class Skipped {}
 
 const say = (s: string) => writeSync(2, s);
 
+// Clean-ups between tests, not in the middle of one: what a test has made is garbage by then, so there is little to keep.
+// Young ones are cheap and keep a file from growing the heap until the engine starts a whole one late, and in a copy a
+// whole one writes to every page shared with the parent. One of those is ours only once a file's heap has grown.
+const engine = import.meta.require(["bun", "jsc"].join(":"));
+const APART = 40, // ms between two
+	FIRST = 100, // none in a file's first: a short file never pays one
+	GROWN = 48e6; // bytes more in use than after the last whole one
+let due = 0,
+	young = 0,
+	held = 0;
+const tidy = () => {
+	const t = now();
+	due ||= t + FIRST;
+	if (t < due) return;
+	// What the page looked up in the last test's tree would hold all of it.
+	(globalThis as any).__forget?.();
+	engine.edenGC();
+	// (Asking for the size walks the heap: at every third.)
+	if (young++ % 3 === 0) {
+		const size = engine.heapSize();
+		held ||= size;
+		if (size > held + GROWN) {
+			engine.fullGC();
+			held = engine.heapSize();
+		}
+	}
+	due = now() + APART;
+};
+
 const runFile = async (rootBlock: Block, out: any, flags: Flags) => {
 	const pattern =
 		flags.pattern === undefined ? null : new RegExp(flags.pattern);
@@ -202,6 +231,7 @@ const runFile = async (rootBlock: Block, out: any, flags: Flags) => {
 		if (up(c, "skip")) return line("skip", name);
 		const todo = up(c, "todo");
 		if (!c.fn || (todo && !flags.todo)) return line("todo", name);
+		tidy();
 		let tries = 0;
 		const t0 = now(),
 			retry = c.retry || flags.retry || 0;
