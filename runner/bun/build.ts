@@ -291,7 +291,8 @@ const lookups = (src: string, path: string) => {
 // A file asked for by a name made as the program runs: the bundle holds no such file. For `require` (moment its locales)
 // each one that the fixed part of the name allows is written in, to be loaded when it is asked for: it requires the
 // package back, which has to be the same one. An `import()` of a package's file (Prism its grammars) is left to Bun,
-// told where the folder is: it takes as long as under `bun test`. (A relative `import()` of a template the bundler sees to.)
+// told where the folder is, and made to take a turn of the loop the first time, as it does under `bun test`. (A relative
+// `import()` of a template the bundler sees to.)
 const NAMED =
 	/(?<![\w$.])([\w$]+)\(\s*(?:(["'])([^"'\n]*\/[^"'\n]*)\2\s*\+\s*([\w$.]+)(?:\s*\+\s*(["'])([^"'\n]*)\5)?|`([^`$\\\n]*\/[^`$\\\n]*)\$\{\s*([\w$.]+)\s*\}([^`$\\\n/]*)`)\s*\)/g;
 // (Where `pkg/some/start-` says to look: the package's own folder, and what follows of the name.)
@@ -321,7 +322,7 @@ const folders = (src: string, path: string) => {
 		if (call === "import" && !relative) {
 			const at = packageFolder(fixed, path);
 			return at
-				? `import(${JSON.stringify(at)}+${name}${end ? `+${JSON.stringify(end)}` : ""})`
+				? `__testoiseImport(${JSON.stringify(at)}+${name}${end ? `+${JSON.stringify(end)}` : ""},(s)=>import(s))`
 				: all;
 		}
 		const folder = fixed.slice(0, fixed.lastIndexOf("/") + 1),

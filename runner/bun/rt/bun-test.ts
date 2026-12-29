@@ -85,6 +85,18 @@ export const turnOnly = (done: () => void) => {
 	});
 };
 (globalThis as any).__testoiseImmediate = setImmediate;
+// The first `import()` of a package's file on disk takes `bun test` turns of the loop, which the program does not need:
+// build.ts sends such imports here, so that a test that turns no loop does not see what they bring.
+const loaded = new Set<string>();
+(globalThis as any).__testoiseImport = async (
+	spec: string,
+	load: (spec: string) => Promise<unknown>,
+) => {
+	if (!loaded.has(spec)) await new Promise<void>((ok) => queued(ok, []));
+	const module = await load(spec);
+	loaded.add(spec);
+	return module;
+};
 export const state = {
 	likeVitest: false,
 	path: "",
