@@ -20,6 +20,15 @@ import * as early from 'early'
 jest.mock('early', () => ({one: 10}))
 test('a second mock of it is all of it', () => { expect([early.one, early.two]).toEqual([10, undefined]) })
 E
+# (A factory that asks for the real module is made before the imports that follow it in the file run.)
+echo 'export const flag = { v: 1 as number | undefined }' > safe.ts
+printf 'import { flag } from "./safe"\nconst kept = flag.v\nexport const read = () => kept\n' > use.ts
+cat > e.test.ts <<'E'
+import {test, expect, vi} from 'bun:test'
+import {read} from './use'
+vi.mock('./safe', async (importOriginal) => ({ flag: { ...(await importOriginal<any>()).flag, v: undefined } }))
+test('the factory is in place first', () => { expect(read()).toBe(undefined) })
+E
 cat > a.test.ts <<'E'
 import {test, expect, jest} from 'bun:test'
 import {a, hello} from 'both'

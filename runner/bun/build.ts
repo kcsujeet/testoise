@@ -189,7 +189,14 @@ const mocksFirst = (src: string, spied: Set<string>): string => {
 	for (const c of calls.reverse()) {
 		const to = ends(src, c.index!);
 		const call = src.slice(c.index, to).replace(/;?\s*$/, ";");
-		lifted.unshift(call);
+		// (A factory that is async, or asks for the real module, is made at once: its mock has to be there before the imports.)
+		lifted.unshift(
+			/^[\w$.]+\(\s*(["'])[^"'\n]+\1\s*,\s*(?:async\b|\(\s*[\w$]|[\w$]+\s*=>)/.test(
+				call,
+			)
+				? `await ${call}`
+				: call,
+		);
 		src = src.slice(0, c.index) + src.slice(to);
 	}
 	let first = -1;
