@@ -1,6 +1,7 @@
 import { createRequire } from "node:module";
 // One program: the page, the preloads, the scheduler and every test file, built by Bun as ES modules.
 import { maskTemplates, useBabel } from "../core/pure";
+import { aside } from "./aside";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync, statSync } from "node:fs";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { edit } from "../../src/dom/edits.ts";
@@ -897,7 +898,10 @@ export const startTestoiseDom = (options) => start({ ...options, speedEdits: fal
 				)
 				.join("\n") || r.logs.map(String).join("\n"),
 		);
-	writeFileSync(out + "/main.js", liveDefaults(await r.outputs[0]!.text()));
+	writeFileSync(
+		out + "/main.js",
+		o.plain ? liveDefaults(await r.outputs[0]!.text()) : aside(liveDefaults(await r.outputs[0]!.text()), files, out),
+	);
 	{
 		const map = JSON.parse(
 			await r.outputs.find((x: any) => x.kind === "sourcemap")!.text(),

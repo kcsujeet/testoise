@@ -68,6 +68,12 @@ const original = (f: {
 	line: number;
 	col: number;
 }) => {
+	// (A test file's code that was moved to a file of its own: `aside.ts`.)
+	const above = (globalThis as any).__testoiseMoved?.get(
+		f.file.slice(f.file.lastIndexOf("/") + 1),
+	);
+	if (above !== undefined)
+		f = { ...f, file: process.env.TESTOISE_OUT + "/main.js", line: f.line + above };
 	if (!/\/main\.js$/.test(f.file)) return f;
 	const m = load(),
 		k = (f.line - 1) * 4;
