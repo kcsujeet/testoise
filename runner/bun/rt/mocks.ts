@@ -36,12 +36,14 @@ const set = (e: Entry, m: any, whole: boolean) => {
 	if (m && (typeof m === "object" || typeof m === "function"))
 		e.add(Object.keys(m));
 };
-/** `names`: an ES module's; null for a CommonJS one, whose names are asked of it. */
+/** `names`: an ES module's; null for a CommonJS one, whose names are asked of it. `open`: there are more, from a CommonJS
+ * module it passes on whole. */
 export const wrap = (
 	module: { exports: any },
 	path: string,
 	load: () => any,
 	names: string[] | null,
+	open?: boolean,
 ) => {
 	make(path, load);
 	if (!names) {
@@ -85,7 +87,10 @@ export const wrap = (
 	known.set(path, e);
 	e.add(names);
 	if (given.has(path)) set(e, given.get(path), wholes.has(path));
-	else realOf(e);
+	else {
+		const real = realOf(e);
+		if (open) e.add(Object.keys(real));
+	}
 };
 const jestOf = (): any => import.meta.require(["bun", "test"].join(":")).jest;
 // An automatic mock, as Jest makes them: functions and a class's methods are mock functions, arrays are empty.

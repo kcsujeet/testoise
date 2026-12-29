@@ -376,7 +376,13 @@ const named = (src: string, path: string) => {
 };
 
 // A module's names, those it passes on with `export * from` among them.
-const exportsOf = (path: string, seen = new Set<string>()): Set<string> => {
+const ESM = /^\s*(import|export)\b/m;
+// (`open` is told when an `export *` leads to a CommonJS module, whose names only the run has.)
+const exportsOf = (
+	path: string,
+	open?: () => void,
+	seen = new Set<string>(),
+): Set<string> => {
 	if (seen.has(path)) return new Set();
 	seen.add(path);
 	const src = readFileSync(path, "utf8"),
@@ -391,8 +397,11 @@ const exportsOf = (path: string, seen = new Set<string>()): Set<string> => {
 		} catch {
 			continue;
 		}
-		if (CODE.test(next))
-			for (const n of exportsOf(next, seen)) if (n !== "default") names.add(n);
+		if (!CODE.test(next)) continue;
+		if (!next.endsWith(".json") && !ESM.test(readFileSync(next, "utf8")))
+			open?.();
+		for (const n of exportsOf(next, open, seen))
+			if (n !== "default") names.add(n);
 	}
 	return names;
 };
@@ -652,11 +661,15 @@ export const build = async (
 									`(^|/|\\.)(${[...new Set([...stems, ...[...asked].map((a) => a.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))])].join("|")}|\\.|\\.\\.)(\\.\\w+)?/?$`,
 								),
 							},
-							({ path, importer }: any) => {
+							({ path, importer, kind }: any) => {
 								if (!importer || importer.startsWith("mockable:")) return;
 								let p: string;
 								try {
 									p = resolved(path, importer);
+									// (`require` may lead into a package by another file than `import` does: as in `bun test`, only
+									// the file that is mocked is replaced.)
+									if (kind === "require-call" && p.includes("/node_modules/") && !path.startsWith("/"))
+										p = createRequire(importer).resolve(path);
 								} catch {
 									return;
 								}
@@ -674,16 +687,19 @@ export const build = async (
 								code = CODE.test(path),
 								byHand = manual.beside.get(path) ?? manual.packages.get(path);
 							const src = code ? readFileSync(path, "utf8") : "",
-								esm = !code || /^\s*(import|export)\b/m.test(src);
-							const names = !code
+								esm = !code || ESM.test(src);
+							// (`open`: some of its names come from a CommonJS module, and the run adds them.)
+							let open = false;
+							const all = () => [
+								...new Set([
+									...exportsOf(path, () => (open = true)),
+									...(byHand ? exportsOf(byHand) : []),
+								]),
+							];
+							let names: string[] | null = !code
 								? [...(keys.get(path) ?? ["default"])]
 								: esm
-									? [
-											...new Set([
-												...exportsOf(path),
-												...(byHand ? exportsOf(byHand) : []),
-											]),
-										]
+									? all()
 									: null;
 							const real = code
 								? `() => require(${JSON.stringify(path + "?real")})`
@@ -691,7 +707,7 @@ export const build = async (
 							return {
 								loader: "js",
 								resolveDir: dirname(path),
-								contents: `require(${JSON.stringify(here + "/rt/mocks.ts")}).wrap(module, ${JSON.stringify(path)}, ${real}, ${JSON.stringify(names)})`,
+								contents: `require(${JSON.stringify(here + "/rt/mocks.ts")}).wrap(module, ${JSON.stringify(path)}, ${real}, ${JSON.stringify(names)}${open ? ", true" : ""})`,
 							};
 						},
 					);
