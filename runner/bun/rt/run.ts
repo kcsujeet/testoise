@@ -42,8 +42,28 @@ class TimedOut {
 class Thrown {
 	constructor(public all: any[]) {}
 }
-// (As `bun test` does: what a test that returns at once left to run at once, a rejection nobody caught among it, is
-// still its own. An async one has waited already, and one more turn would run work `bun test` leaves alone.)
+// (As `bun test` does: what a test that returns at once left unhandled is still its own. An async one has waited
+// already.) The turn of the loop that tells it comes after the hooks: a page's timers that are due run in it, and
+// `bun test` has cleaned up before any of them.
+let owed = false;
+const turnOwed = () =>
+	new Promise<Thrown | undefined>((ok) => {
+		let late: Thrown | undefined;
+		owed = false;
+		loose = (e: any) =>
+			late ? void late.all.push(e) : void (late = new Thrown([e]));
+		turnOnly(() => {
+			loose = null;
+			ok(late);
+		});
+	});
+// What the turn found, with what the test had failed of already.
+const withLate = (failed: any, late: Thrown) => {
+	if (failed === undefined) return late;
+	if (failed instanceof Thrown) failed.all.push(...late.all);
+	else late.all.unshift(failed);
+	return failed instanceof Thrown ? failed : late;
+};
 const realImmediate = real.setImmediate;
 const call = (fn: Fn, ms: number, turn = false) =>
 	new Promise<void>((ok, no) => {
@@ -79,8 +99,7 @@ const call = (fn: Fn, ms: number, turn = false) =>
 				const r = fn((e?: any) => end(e ? e : undefined));
 				if (r?.then) r.then(undefined, end);
 			} else {
-				// (A test that is over before the loop has turned once is as one that returns at once: what it left unhandled is
-				// still its own. One that has waited for more than that gets no further turn, as in `bun test`.)
+				// (A test that is over before the loop has turned once is as one that returns at once.)
 				const own = turn && !state.vitest;
 				let waited = false;
 				if (own)
@@ -88,21 +107,32 @@ const call = (fn: Fn, ms: number, turn = false) =>
 						waited = true;
 					});
 				const r = state.vitest ? fn(context()) : fn();
-				const over = () =>
-					own && !waited ? turnOnly(() => end()) : end();
+				// (As `bun test` does, the microtasks and ticks queued by the call run before the test can be over: what one of
+				// them throws is its own.)
+				let early = own,
+					held: (() => void) | null = null;
+				const over = () => {
+					if (early) return void (held = over);
+					if (own) owed = !waited;
+					end();
+				};
 				if (r?.then) r.then(over, (e: any) => end(e ?? new Error("rejected")));
 				else over();
+				if (own)
+					queueMicrotask(() =>
+						process.nextTick(() => {
+							early = false;
+							held?.();
+						}),
+					);
 			}
 		} catch (e: any) {
 			e ??= new Error("thrown");
-			// (A test that throws at once also waits its one turn: what it left is printed after its own error, and is its own.)
-			if (!turn || state.vitest) end(e);
-			else
-				turnOnly(() => {
-					if (!thrown) return end(e);
-					thrown.all.unshift(e);
-					end(thrown);
-				});
+			// (A test that throws at once is owed its turn too.)
+			if (turn && !state.vitest) owed = true;
+			if (!thrown) return end(e);
+			thrown.all.unshift(e);
+			end(thrown);
 		}
 	});
 
@@ -208,6 +238,10 @@ const runFile = async (rootBlock: Block, out: any, flags: Flags) => {
 				} catch (e) {
 					failed ??= e;
 				}
+			if (owed) {
+				const late = await turnOwed();
+				if (late) failed = withLate(failed, late);
+			}
 			if (skipped) {
 				line("skip", name);
 				return;
