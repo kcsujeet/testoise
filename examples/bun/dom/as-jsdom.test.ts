@@ -1,5 +1,5 @@
 // What the page does differently where it stands in for a project's jsdom, and only there.
-import { expect, test } from "bun:test";
+import { expect, jest, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -85,4 +85,12 @@ test("a blob's bytes are behind its own symbol, as on jsdom", () => {
 		text: "hi",
 		pointer: "undefined",
 	});
+});
+
+test("what the page cannot do is reported to the console.error of that moment", () => {
+	const spy = jest.spyOn(console, "error").mockImplementation(() => {});
+	window.alert("hello");
+	const said = spy.mock.calls.map(([e]) => (e as Error).message);
+	spy.mockRestore();
+	expect(said).toEqual(["Not implemented: window.alert"]);
 });

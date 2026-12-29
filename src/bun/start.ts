@@ -78,7 +78,8 @@ export const startTestoiseDom = (options: PageOptions = {}) => {
 		__url: options.url ?? "http://localhost:3000/",
 		__userAgent: options.userAgent,
 		__realTime: !!options.realTime,
-		__report: console.error.bind(console),
+		// Looked up when something is reported: a test may have its own in place by then.
+		__report: (e: unknown) => console.error(e),
 	});
 	lendHttp(g);
 	g.__jsdom = jsdomVersion();
