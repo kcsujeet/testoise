@@ -15,7 +15,7 @@ import { lock, runDir } from "../core/cache";
 import { calledOff, give, keep, takeAlong } from "../core/called-off";
 import { engines } from "../core/engine";
 import { merge } from "../core/formats";
-import { limit, stopped, watch } from "../core/guard";
+import { limit, silent, stopped, watch } from "../core/guard";
 import { rewind as library } from "../native";
 import { testFiles } from "./build";
 
@@ -376,7 +376,12 @@ const passed = argv.filter(
 // What `bun test` ran of each file, from the report it writes (not asked for when the run has a reporter of its own).
 let reports = 0;
 const reporting = !passed.some((a) => a.startsWith("--reporter"));
-const bunTest = async (setup: number, args: string[], list: string[]) => {
+const bunTest = async (
+	setup: number,
+	args: string[],
+	list: string[],
+	timeout?: number,
+) => {
 	const xml = `${runFiles}/report-${reports++}.xml`;
 	const p = Bun.spawn(
 		[
@@ -392,7 +397,7 @@ const bunTest = async (setup: number, args: string[], list: string[]) => {
 			...passed,
 			...list.map((f) => "./" + f.slice(cwd.length + 1)),
 		],
-		{ cwd, stdin: "ignore", stdout: "pipe", stderr: "pipe" },
+		{ cwd, stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout },
 	);
 	const [o, e, exit] = await Promise.all([
 		new Response(p.stdout).text(),
@@ -472,12 +477,16 @@ const env: any = {
 		: {}),
 };
 const go = async (args: string[], extra: any) => {
+	// Where each copy notes that it is at work: one that waits for what will not come is ended (core/guard.ts).
+	const beats = extra.TESTOISE_RUN_DIR + "/beats";
+	writeFileSync(beats, Buffer.alloc(4096 * 16));
 	const p = watch(
 		Bun.spawn([process.execPath, ...args], {
 			cwd,
-			env: { ...env, ...extra },
+			env: { ...env, TESTOISE_BEATS: beats, ...extra },
 			stdio: ["inherit", "inherit", "inherit"],
 		}),
+		beats,
 	);
 	await p.exited;
 	return p.exitCode;
@@ -642,12 +651,12 @@ const failed = new Set(
 		.map(baseOf),
 );
 const died = new Set(runs.filter((f) => got.get(f)?.died).map(baseOf));
-// (A copy the guard killed ends with signal 9.)
-const overLimit = stopped.length
-	? runs
-			.filter((f) => /wait status 9\b/.test(got.get(f)?.error ?? ""))
-			.map(fileOf)
-	: [];
+// (A copy the guard killed ends with signal 9: for its memory, or for giving no sign of life.)
+const killed = runs.filter((f) =>
+		/wait status 9\b/.test(got.get(f)?.error ?? ""),
+	),
+	overLimit = stopped.length ? killed.map(fileOf) : [],
+	hung = new Set(silent.size && !stopped.length ? killed.map(fileOf) : []);
 const failedFiles = new Set([...failed].map(fileOf));
 for (const f of new Set(runs.map(fileOf)))
 	if (!failedFiles.has(f)) delete once[f];
@@ -663,7 +672,13 @@ if (failed.size && !process.env.TESTOISE_NO_RECHECK) {
 		Array.from({ length: Math.min(Number(copies), queue.length) }, async () => {
 			for (let key; (key = queue.shift()); ) {
 				const f = fileOf(key);
-				const r = await bunTest(setupOf(key), ["--isolate"], [f]);
+				// (`bun test` sets no limit on what hung here: should it hang there too, the run still ends.)
+				const r = await bunTest(
+					setupOf(key),
+					["--isolate"],
+					[f],
+					hung.has(f) ? 120_000 : undefined,
+				);
 				needed.set(f, Math.round(r.rss / 1e6));
 				if (r.exit && !died.has(key)) {
 					failed.delete(key);
@@ -697,6 +712,11 @@ if (flags.bail && instead.length)
 	await hand("--bail with a file that needs `bun test` is not supported");
 write(1, `bun test v${Bun.version} (${Bun.revision.slice(0, 9)})\n`);
 const short = (f: string) => f.slice(cwd.length + 1);
+for (const f of hung)
+	write(
+		2,
+		`testoise: ${short(f)} gave no sign of life for longer than its limits allow and was stopped.\n`,
+	);
 for (const f of new Set(overLimit))
 	write(
 		2,

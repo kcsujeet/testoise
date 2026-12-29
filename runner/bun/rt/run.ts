@@ -45,7 +45,9 @@ class Thrown {
 // (As `bun test` does: what a test that returns at once left unhandled is still its own. An async one has waited
 // already.) The turn of the loop that tells it comes after the hooks: a page's timers that are due run in it, and
 // `bun test` has cleaned up before any of them.
-let owed = false;
+let owed = false,
+	// (What tells the launcher that this copy is at work: core/beat.cjs.)
+	beat: { step(ms: number): void } | undefined;
 const turnOwed = () =>
 	new Promise<Thrown | undefined>((ok) => {
 		let late: Thrown | undefined;
@@ -69,6 +71,7 @@ const call = (fn: Fn, ms: number, turn = false) =>
 	new Promise<void>((ok, no) => {
 		let settled = false,
 			thrown: Thrown | null = null;
+		beat?.step(ms || Infinity);
 		const timer =
 			ms && ms !== Infinity ? realSet(() => end(new TimedOut(ms)), ms) : 0;
 		// (What the test itself throws after an error nobody caught has failed it is one more such error.)
@@ -370,6 +373,7 @@ export const run = async (
 		keep =
 			formats && (globalThis as any).__minidom ? serve(formats, dir) : () => {};
 	const one = async (path: string): Promise<any> => {
+		beat = R.beat;
 		// (One process, one set-up: the files a process takes are all of the set-up it was made for.)
 		if (setups.length) await (ready ??= setups[setupOf(path)]!());
 		if (R.hold) {
