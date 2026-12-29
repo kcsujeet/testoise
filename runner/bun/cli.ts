@@ -593,19 +593,17 @@ const part = async (list: string[], dir: string, args: string[]) => {
 	if (!list.length) return 0;
 	rmSync(dir, { recursive: true, force: true });
 	mkdirSync(dir, { recursive: true });
-	let exit = await go(args, {
-		TESTOISE_FILES: list.join("\n"),
-		TESTOISE_RUN_DIR: dir,
-	});
+	// (The list goes through a file: Linux takes no more than 128 KB in one variable of the environment.)
+	const listed = dir + "/list";
+	writeFileSync(listed, list.join("\n"));
+	const extra = { TESTOISE_FILES: listed, TESTOISE_RUN_DIR: dir };
+	let exit = await go(args, extra);
 	// (One of the libraries loaded ahead starts a thread, which no copy could take with it: without them from now on.)
 	if (existsSync(dir + "/threads") && env.TESTOISE_LIBS) {
 		writeFileSync(out + "/nolibs", "");
 		delete env.TESTOISE_LIBS;
 		rmSync(dir + "/threads");
-		exit = await go(args, {
-			TESTOISE_FILES: list.join("\n"),
-			TESTOISE_RUN_DIR: dir,
-		});
+		exit = await go(args, extra);
 	}
 	merge(out + "/formats.bin", dir);
 	for (const r of read(dir)) {

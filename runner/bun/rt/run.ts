@@ -364,10 +364,12 @@ export const run = async (
 ) => {
 	const likeVitest = new Set(vitest);
 	const all = Object.keys(files),
-		paths =
-			process.env.TESTOISE_FILES?.split("\n").filter(
-				(f) => f.split("\t")[0]! in files,
-			) ?? all;
+		listed = process.env.TESTOISE_FILES,
+		paths = listed
+			? readFileSync(listed, "utf8")
+					.split("\n")
+					.filter((f) => f.split("\t")[0]! in files)
+			: all;
 	// Which set-up a run is of: its name says (cli.ts).
 	const setupOf = (run: string) => Number(run.match(/\t@(\d+)/)?.[1] ?? 0);
 	let ready: Promise<void> | null = null;
