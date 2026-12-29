@@ -715,6 +715,16 @@ export const build = async (
 								`try { Object.defineProperty(Number.prototype, 'toLocaleString', { value: ${f}, writable: true, configurable: true }) } catch {}`,
 						),
 					}));
+					// A set-up file of the project's own may start the page itself (`bun/dom`, `bun/dom/start`): it gets the same
+					// page as a set-up that preloads it, without the speed edits, which are made here as the program is built.
+					b.onLoad({ filter: /\/dist\/bun\/start\.js$/ }, ({ path }: any) => {
+						if (path !== testoise + "/dist/bun/start.js") return;
+						return {
+							loader: "js",
+							contents: `import { startTestoiseDom as start } from ${JSON.stringify(testoise + "/src/bun/start.ts")};
+export const startTestoiseDom = (options) => start({ ...options, speedEdits: false });`,
+						};
+					});
 					b.onLoad({ filter: /\/src\/bun\/start\.ts$/ }, ({ path }: any) => ({
 						loader: "ts",
 						contents: readFileSync(path, "utf8")
