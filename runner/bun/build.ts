@@ -1,6 +1,6 @@
 import { createRequire } from "node:module";
 // One program: the page, the preloads, the scheduler and every test file, built by Bun as ES modules.
-import { maskTemplates, twins, useBabel } from "../core/pure";
+import { maskTemplates, useBabel } from "../core/pure";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync, statSync } from "node:fs";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { edit } from "../../src/dom/edits.ts";
@@ -561,7 +561,6 @@ export const build = async (
 		rest = (list: string[]) => list.filter((p) => !OUR_PAGE.test(p));
 	const main = [
 		`import ${JSON.stringify(here + "/rt/bun-test.ts")}`,
-		...(o.edits ? [`import ${JSON.stringify(here + "/../core/memo.js")}`] : []),
 		...(page ? [`import ${JSON.stringify(here + "/rt/page.ts")}`] : []),
 		// One set-up is loaded as it stands; of several, each process loads its own before it takes a file.
 		...(setups.length > 1
@@ -867,9 +866,6 @@ export const startTestoiseDom = (options) => start({ ...options, speedEdits: fal
 							if (own.has(path) && src !== was && !parses(src, path)) src = was;
 							src = placed(src, path);
 							src = contexts(src, path, cwd);
-							// A second copy of each function, which tells what a style read (core/memo.js keeps the style by that).
-							if (o.edits && !own.has(path) && !TEST.test(path) && !path.includes("/__mocks__/"))
-								src = twins(src);
 							if (src === was) return;
 							return {
 								loader: extname(path).slice(1).replace(/^[mc]/, "") as any,
