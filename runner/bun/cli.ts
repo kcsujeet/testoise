@@ -4,6 +4,7 @@ import {
 	mkdirSync,
 	readdirSync,
 	readFileSync,
+	renameSync,
 	rmSync,
 	type Stats,
 	statSync,
@@ -290,6 +291,9 @@ const current = () => {
 		return false;
 	}
 };
+// The builder and the compiler free as much as they take: handed back at once, their peaks are a third to a half less, in
+// the same time.
+const FREED = { MIMALLOC_PURGE_DELAY: "0" };
 const build = async (free: () => void) => {
 	rmSync(out + "/inputs.json", { force: true });
 	// (In a process of its own: a large suite's build holds gigabytes, which this one would keep while the tests run.)
@@ -304,6 +308,7 @@ const build = async (free: () => void) => {
 		],
 		{
 			cwd,
+			env: { ...process.env, ...FREED },
 			stdin: Buffer.from(
 				JSON.stringify([
 					cwd,
@@ -330,6 +335,36 @@ const build = async (free: () => void) => {
 		await hand(`the program could not be built (${said.slice(0, 200)})`);
 	}
 	const b: { mocked: number; inputs: string[] } = JSON.parse(said);
+	// (After the builder has ended: what it held is free by now.)
+	const compiler = Bun.spawn(
+		[
+			process.execPath,
+			"build",
+			"--compile",
+			"--aot",
+			"--no-compile-runtime",
+			"--compile-exec-argv=--no-install",
+			// (What is loaded from disk has to find its own packages from there.)
+			"--compile-autoload-package-json",
+			"--aot-allow-code-from-disk",
+			"--env=disable",
+			"main.js",
+			"--outfile",
+			"prog.new",
+		],
+		{ cwd: out, stdout: "pipe", stderr: "pipe", env: { ...process.env, ...FREED } },
+	);
+	const [printed, wrong, failed] = await Promise.all([
+		new Response(compiler.stdout).text(),
+		new Response(compiler.stderr).text(),
+		compiler.exited,
+	]);
+	if (failed) {
+		free();
+		process.stderr.write(wrong.slice(-3000) + printed.slice(-2000));
+		await hand("the program could not be compiled");
+	}
+	renameSync(out + "/prog.new", out + "/prog");
 	// (and their folders, up to the project's)
 	const folders = new Set<string>();
 	for (const p of b.inputs)

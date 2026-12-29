@@ -9,14 +9,16 @@ const FOLDERS = ["rt", "../core", "../../src", "../../dist"].map(
 	(f) => resolve(HERE, f) + "/",
 );
 const OURS = (file: string) =>
-	FOLDERS.some((f) => file.startsWith(f)) || /\/main\.(ts|js)$/.test(file);
+	FOLDERS.some((f) => file.startsWith(f)) || /\/(main\.js|rest\.cjs)$/.test(file);
 // The program's positions are those of main.js; its map (written by the build) says where each came from. Read only when something failed.
 const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-// A large suite's map has millions of entries: none is kept as an object. One pass notes where each line starts and the
-// running sums there; a line that is asked for is decoded then.
-let map: { sources: string[]; text: string; at: Int32Array } | null = null;
+// A large suite's map has millions of entries: none is kept as an object. The map is one section a module: the program's
+// line where it starts, how many lines, how many lines Bun wrote before it, its source and Bun's mappings for it.
+type Section = [number, number, number, string, string];
+let map: Section[] | null = null;
 const DIGIT = new Int8Array(128);
 for (let i = 0; i < 64; i++) DIGIT[B64.charCodeAt(i)] = i;
+// Reads one line of mappings, adding to the running sums of source, line and column.
 const walk = (
 	text: string,
 	i: number,
@@ -48,19 +50,19 @@ const walk = (
 	}
 	return i;
 };
-const load = () => {
-	if (map) return map;
-	const raw = JSON.parse(
-			readFileSync(process.env.TESTOISE_OUT + "/main.map", "utf8"),
-		),
-		text = raw.mappings as string;
-	const at: number[] = [],
-		sums = [0, 0, 0];
-	for (let i = 0; i <= text.length; i++) {
-		at.push(i, sums[0]!, sums[1]!, sums[2]!);
-		i = walk(text, i, sums);
+const sectionAt = (line: number) => {
+	map ??= JSON.parse(
+		readFileSync(process.env.TESTOISE_OUT + "/main.map", "utf8"),
+	).sections as Section[];
+	let lo = 0,
+		hi = map.length;
+	while (lo < hi) {
+		const mid = (lo + hi) >> 1;
+		if (map[mid]![0] <= line) lo = mid + 1;
+		else hi = mid;
 	}
-	return (map = { sources: raw.sources, text, at: Int32Array.from(at) });
+	const s = map[lo - 1];
+	return s && line < s[0] + s[1] ? s : null;
 };
 const original = (f: {
 	fn: string;
@@ -68,26 +70,29 @@ const original = (f: {
 	line: number;
 	col: number;
 }) => {
-	// (A test file's code that was moved to a file of its own: `aside.ts`.)
+	// (Code in a file of its own: its lines are numbered after the program's, see translate.ts.)
 	const above = (globalThis as any).__testoiseMoved?.get(
 		f.file.slice(f.file.lastIndexOf("/") + 1),
 	);
 	if (above !== undefined)
 		f = { ...f, file: process.env.TESTOISE_OUT + "/main.js", line: f.line + above };
 	if (!/\/main\.js$/.test(f.file)) return f;
-	const m = load(),
-		k = (f.line - 1) * 4;
-	if (k >= m.at.length) return f;
-	const sums = [m.at[k + 1]!, m.at[k + 2]!, m.at[k + 3]!];
+	const s = sectionAt(f.line);
+	if (!s) return f;
+	const [at, , skip, path, text] = s,
+		sums = [0, 0, 0];
+	let i = 0;
+	for (let n = f.line - at + skip; n > 0 && i < text.length; n--)
+		i = walk(text, i, sums) + 1;
 	let hit: number[] | null = null;
-	walk(m.text, m.at[k]!, sums, (gen) => {
-		if (!hit || gen <= f.col - 1) hit = [gen, sums[0]!, sums[1]!, sums[2]!];
+	walk(text, i, sums, (gen) => {
+		if (!hit || gen <= f.col - 1) hit = [gen, sums[1]!, sums[2]!];
 	});
 	if (!hit) return f;
-	const [gen, src, line, col] = hit as number[];
+	const [gen, line, col] = hit as number[];
 	return {
 		fn: f.fn,
-		file: resolve(process.cwd(), m.sources[src!]!),
+		file: path,
 		line: line! + 1,
 		col: col! + 1 + Math.max(0, f.col - 1 - gen!),
 	};

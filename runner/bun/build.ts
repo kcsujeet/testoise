@@ -1,10 +1,10 @@
 import { createRequire } from "node:module";
-// One program: the page, the preloads, the scheduler and every test file, built by Bun as ES modules.
+// One program: the page, the preloads, the scheduler and every test file, translated by Bun module by module.
 import { maskTemplates, useBabel } from "../core/pure";
-import { aside } from "./aside";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { edit } from "../../src/dom/edits.ts";
+import { translate } from "./translate";
 
 const here = import.meta.dir,
 	testoise = resolve(here, "../..");
@@ -149,66 +149,19 @@ const folderOf = (prefix: string, from: string, cwd: string) => {
 			tries.push(resolve(at, "node_modules", prefix));
 	return tries.find((d) => existsSync(d) && statSync(d).isDirectory());
 };
-const liveDefaults = (js: string) => {
-	const ours = new Set(
-		[
-			...js.matchAll(
-				/var (require_[\w$]+) = __commonJS\(function\(exports\w*, module\w*\) \{\n[^\n]*\.wrap\(module\w*, "[^\n]*, (?:\[|null, \()/g,
-			),
-		].map((m) => m[1]!),
-	);
-	return js.replace(/__toESM\((require_[\w$]+)\(\), 1\)/g, (all, n) =>
-		ours.has(n) ? `__toESM(${n}())` : all,
-	);
-};
 const OUR_PAGE = /testoise\/bun\/config|\/dist\/bun\/config/;
 // A module that is mocked may be one no loader here reads (a `.po` catalog): it has no real self to offer.
 const CODE = /\.([mc]?[jt]sx?|json)$/;
 const MOCKS =
 	/(?<![\w$]|(?<!\.\.)\.)(?:jest|mock|vi)\.(mock|module|doMock)\(\s*(["'])([^"'\n]+)\2/g;
-// A mock has to be in place before the modules it is for are loaded: as Jest's transform does, a file's `jest.mock` calls
-// are moved above its imports, and those become `await import` calls where they stand, so that they run after the mocks.
-// A name taken from an `await import` is a copy: for the modules in `spied`, and those the file mocks, it is taken again
-// after each spy, restore and mock.
-const mocksFirst = (src: string, spied: Set<string>): string => {
-	// (Bun's own `mock.module` stays where it is, as under `bun test`.)
-	const calls = [
-		...src.matchAll(/^(?:jest|vi)\.(?:mock|unmock|dontMock)\(/gm),
-	];
-	const bun = [...src.matchAll(/^mock\.module\(/gm)];
-	if (!calls.length && !bun.length) return src;
-	for (const m of src.matchAll(MOCKS)) spied.add(m[3]!);
-	const ends = (text: string, from: number) => {
-		const eol = text.indexOf("\n", from);
-		if (eol < 0) return text.length;
-		if (/\);?[ \t]*$/.test(text.slice(from, eol))) return eol;
-		// (The first line that starts at the margin and ends the call.)
-		const m = text.slice(eol).match(/^(\S[^\n]*)?\);?[ \t]*$/m);
-		return m ? eol + m.index! + m[0].length : text.length;
-	};
-	const lifted: string[] = [];
-	for (const c of calls.reverse()) {
-		const to = ends(src, c.index!);
-		const call = src.slice(c.index, to).replace(/;?\s*$/, ";");
-		// (A factory that is async, or asks for the real module, is made at once: its mock has to be there before the imports.)
-		lifted.unshift(
-			/^[\w$.]+\(\s*(["'])[^"'\n]+\1\s*,\s*(?:async\b|\(\s*[\w$]|[\w$]+\s*=>)/.test(
-				call,
-			)
-				? `await ${call}`
-				: call,
-		);
-		src = src.slice(0, c.index) + src.slice(to);
-	}
+// Static imports become `await import` calls where they stand, line for line: the names then are copies, taken again after
+// each spy for the modules in `spied`. `first` is where the first one stood.
+const awaited = (src: string, spied: Set<string>, keep = /^(bun:test|@jest\/globals|vitest)$/): [string, number] => {
 	let first = -1;
-	src = src.replace(
+	const out = src.replace(
 		/(?<=^|^"use no memo";)import\s+(?!type\s)(?:([\w$*\s{},]+?)\s+from\s+)?(["'])([^"'\n]+)\2;?/gm,
 		(all, what: string | undefined, _q, spec: string, at: number) => {
-			if (
-				/^(bun:test|@jest\/globals|vitest)$/.test(spec) ||
-				spec === here + "/rt/bun-test.ts"
-			)
-				return all;
+			if (keep.test(spec)) return all;
 			const get = `await import(${JSON.stringify(spec)})`,
 				names: string[] = [],
 				out: string[] = [];
@@ -248,6 +201,64 @@ const mocksFirst = (src: string, spied: Set<string>): string => {
 				: all.replace(/[^\n]/g, "");
 		},
 	);
+	return [out, first];
+};
+// A module with `await` at its top has no CommonJS form: all of it is run by a function whose promise the program waits
+// for. Lines stay where they are.
+const asyncWrap = (given: string) => {
+	const masked = maskTemplates(given),
+		text = masked ? masked.code : given,
+		directive = text.startsWith('"use no memo";') ? '"use no memo";' : "",
+		src = text.slice(directive.length);
+	const out = (
+		directive +
+		"module.exports.__tla = (async () => { " +
+		awaited(
+			src.replace(/^(import|export)\s+type\s[\s\S]*?from\s*(["'])[^"'\n]+\2;?/gm, (all) => all.replace(/[^\n]/g, "")),
+			new Set(),
+			/(?!)/,
+		)[0].replace(/^export\s+(?:default\s+)?(?=(const|let|var|function|async|class)\b)/gm, "") +
+		"\n})();\n"
+	);
+	return masked ? masked.back(out) : out;
+};
+
+// A mock has to be in place before the modules it is for are loaded: as Jest's transform does, a file's `jest.mock` calls
+// are moved above its imports, and those become `await import` calls where they stand, so that they run after the mocks.
+// A name taken from an `await import` is a copy: for the modules in `spied`, and those the file mocks, it is taken again
+// after each spy, restore and mock.
+const mocksFirst = (src: string, spied: Set<string>): string => {
+	// (Bun's own `mock.module` stays where it is, as under `bun test`.)
+	const calls = [
+		...src.matchAll(/^(?:jest|vi)\.(?:mock|unmock|dontMock)\(/gm),
+	];
+	const bun = [...src.matchAll(/^mock\.module\(/gm)];
+	if (!calls.length && !bun.length) return src;
+	for (const m of src.matchAll(MOCKS)) spied.add(m[3]!);
+	const ends = (text: string, from: number) => {
+		const eol = text.indexOf("\n", from);
+		if (eol < 0) return text.length;
+		if (/\);?[ \t]*$/.test(text.slice(from, eol))) return eol;
+		// (The first line that starts at the margin and ends the call.)
+		const m = text.slice(eol).match(/^(\S[^\n]*)?\);?[ \t]*$/m);
+		return m ? eol + m.index! + m[0].length : text.length;
+	};
+	const lifted: string[] = [];
+	for (const c of calls.reverse()) {
+		const to = ends(src, c.index!);
+		const call = src.slice(c.index, to).replace(/;?\s*$/, ";");
+		// (A factory that is async, or asks for the real module, is made at once: its mock has to be there before the imports.)
+		lifted.unshift(
+			/^[\w$.]+\(\s*(["'])[^"'\n]+\1\s*,\s*(?:async\b|\(\s*[\w$]|[\w$]+\s*=>)/.test(
+				call,
+			)
+				? `await ${call}`
+				: call,
+		);
+		src = src.slice(0, c.index) + src.slice(to);
+	}
+	let first: number;
+	[src, first] = awaited(src, spied);
 	const at = first >= 0 ? first : (calls.at(-1)?.index ?? 0);
 	return (
 		src.slice(0, at) +
@@ -450,11 +461,9 @@ export const build = async (
 	out: string,
 	o: {
 		edits: boolean;
-		plain?: boolean;
 		reactCompiler?: boolean | string;
 		conditions?: string[];
 	},
-	absent = new Set<string>(),
 ): Promise<{ mocked: number; inputs: string[] }> => {
 	mkdirSync(out, { recursive: true });
 	const mocked = new Map<string, boolean>(); // module path -> mocked without a factory somewhere
@@ -560,70 +569,29 @@ export const build = async (
 	];
 	const page = preloads.some((p) => OUR_PAGE.test(p)),
 		rest = (list: string[]) => list.filter((p) => !OUR_PAGE.test(p));
-	const main = [
-		`import ${JSON.stringify(here + "/rt/bun-test.ts")}`,
-		...(page ? [`import ${JSON.stringify(here + "/rt/page.ts")}`] : []),
+	const loaded = [
+		here + "/rt/bun-test.ts",
+		...(page ? [here + "/rt/page.ts"] : []),
 		// One set-up is loaded as it stands; of several, each process loads its own before it takes a file.
-		...(setups.length > 1
-			? []
-			: rest(preloads).map((p) => `import ${JSON.stringify(p)}`)),
-		`import { run } from ${JSON.stringify(here + "/rt/run.ts")}`,
-		`await run({`,
-		...files.map(
-			(f) => `  ${JSON.stringify(f)}: () => import(${JSON.stringify(f)}),`,
-		),
-		`}, ${JSON.stringify(files.filter((f) => /\bfrom\s*["']vitest["']/.test(readFileSync(f, "utf8"))))}, [`,
-		...(setups.length > 1
-			? setups.map(
-					(list) =>
-						`  async () => { ${rest(list)
-							.map((p) => `await import(${JSON.stringify(p)})`)
-							.join("; ")} },`,
-				)
-			: []),
-		`])`,
-	].join("\n");
-	writeFileSync(out + "/main.ts", main);
+		...(setups.length > 1 ? [] : rest(preloads)),
+	];
 	const own = new Set(ours);
 	useBabel(cwd);
-	const r = await Bun.build({
-		entrypoints: [out + "/main.ts"],
+	const options = {
 		target: "bun",
-		format: "esm",
 		conditions: o.conditions,
-		throw: false,
 		root: cwd,
-		sourcemap: "external",
-		metafile: true,
 		env: "disable",
 		ignoreDCEAnnotations: true,
-		conditions: o.conditions,
-		// Without this `expect` prints a DOM element of the bundle only two levels deep, and one with React's fields on it
-		// with all they reach (5 GB a second). With names kept it prints as under `bun test`; why the engine's printer
-		// cares has not been found.
-		minify: { keepNames: true },
 		define: { "process.env.NODE_ENV": "process.env.NODE_ENV" },
 		reactCompiler: !!o.reactCompiler,
 		// (For the "bun" target the default is the server's form, which drops state setters.)
 		...(o.reactCompiler && { reactCompilerOutputMode: "client" }),
-		plugins: [
+	};
+	const testoisePlugins = [
 			{
 				name: "testoise",
 				setup(b: any) {
-					// A package that is not there: as in `bun test`, only who asks for it fails.
-					if (absent.size)
-						b.onResolve(
-							{
-								filter: new RegExp(
-									`^(${[...absent].map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})$`,
-								),
-							},
-							({ path }: any) => ({ path, namespace: "absent" }),
-						);
-					b.onLoad({ filter: /./, namespace: "absent" }, ({ path }: any) => ({
-						loader: "js",
-						contents: `module.exports = {}; throw new Error(${JSON.stringify(`Cannot find package '${path}'`)})`,
-					}));
 					b.onResolve({ filter: /^(bun:test|@jest\/globals|vitest)$/ }, () => ({
 						path: here + "/rt/bun-test.ts",
 					}));
@@ -876,69 +844,25 @@ export const startTestoiseDom = (options) => start({ ...options, speedEdits: fal
 					);
 				},
 			},
-			...plugins,
-		],
-	} as any);
-	const missing = r.logs
-		.flatMap(
-			(x: any) =>
-				String(x.message ?? x).match(/Could not resolve: "([^"]+)"/)?.[1] ?? [],
-		)
-		.filter((n: string) => !n.startsWith(".") && !absent.has(n));
-	if (!r.success && missing.length)
-		return build(cwd, setups, files, out, o, new Set([...absent, ...missing]));
-	if (!r.success)
-		throw new Error(
-			r.logs
-				.filter((x: any) => x.level === "error")
-				.map(
-					(x: any) =>
-						String(x).split("\n")[0] +
-						(x.position ? ` in ${x.position.file}:${x.position.line}: ${x.position.lineText?.slice(0, 120)}` : ""),
-				)
-				.join("\n") || r.logs.map(String).join("\n"),
-		);
-	writeFileSync(
-		out + "/main.js",
-		o.plain ? liveDefaults(await r.outputs[0]!.text()) : aside(liveDefaults(await r.outputs[0]!.text()), files, out),
-	);
-	{
-		const map = JSON.parse(
-			await r.outputs.find((x: any) => x.kind === "sourcemap")!.text(),
-		);
-		delete map.sourcesContent;
-		writeFileSync(out + "/main.map", JSON.stringify(map));
-	}
-	if (!o.plain) {
-		const c = Bun.spawnSync(
-			[
-				process.execPath,
-				"build",
-				"--compile",
-				"--aot",
-				"--no-compile-runtime",
-				"--compile-exec-argv=--no-install",
-				// (What is loaded from disk has to find its own packages from there.)
-				"--compile-autoload-package-json",
-				"--aot-allow-code-from-disk",
-				"--env=disable",
-				"main.js",
-				"--outfile",
-				"prog.new",
-			],
-			{ cwd: out, stdout: "pipe", stderr: "pipe" },
-		);
-		if (c.exitCode)
-			throw new Error(
-				"compiling failed:\n" +
-					c.stderr.toString().slice(-3000) +
-					c.stdout.toString().slice(-2000),
-			);
-		renameSync(out + "/prog.new", out + "/prog");
-	}
-	// Every file the build loaded. (The source map leaves out those without code of their own, as .json and .txt.)
-	const inputs = Object.keys((r as any).metafile.inputs)
-		.map((p) => resolve(cwd, p.replace(/^(raw|mockable|nothing):(wrap:)?/, "")))
+		...plugins,
+	];
+	const { inputs: loadedFiles } = await translate(cwd, {
+		out,
+		options,
+		plugins: testoisePlugins,
+		entries: loaded,
+		files,
+		setups: setups.length > 1 ? setups.map(rest) : [],
+		vitest: files.filter((f) => /\bfrom\s*["']vitest["']/.test(readFileSync(f, "utf8"))),
+		run: here + "/rt/run.ts",
+		// More code compiled ahead is less to translate in each copy, and more memory for the compiler: at 24 MB it takes
+		// about 0.55 GB, and a suite of 13,000 modules runs about as fast as with all of it compiled.
+		core: Number(process.env.TESTOISE_CORE ?? 24e6),
+		asyncWrap,
+	});
+	// Every file the build loaded.
+	const inputs = loadedFiles
+		.map((p) => resolve(cwd, p.replace(/^wrap:/, "")))
 		.filter((p) => !p.startsWith(out) && existsSync(p));
 	return { mocked: mocked.size, inputs };
 };
