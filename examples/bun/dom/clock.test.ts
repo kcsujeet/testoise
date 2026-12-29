@@ -1,5 +1,6 @@
 // Bun's own clock tools next to the page's clock, and what Node offers.
 import { afterEach, expect, it, jest, setSystemTime } from "bun:test";
+import { readFile } from "node:fs/promises";
 
 afterEach(() => {
 	jest.useRealTimers();
@@ -61,4 +62,19 @@ it("keeps what Node offers", async () => {
 	const answer = fetch(server.url).then((r) => r.text());
 	expect(await Promise.race([answer, limit])).toBe("answer");
 	server.stop(true);
+});
+
+// Reading a file or loading a module takes turns of the loop, and real time: a zero timer's 1 ms is over after it.
+it("runs a zero timer after its 1 ms, not after a turn or two", async () => {
+	const order: string[] = [];
+	await Promise.all([
+		new Promise<void>((done) =>
+			setTimeout(() => {
+				order.push("timer");
+				done();
+			}, 0),
+		),
+		readFile(import.meta.path).then(() => order.push("file")),
+	]);
+	expect(order).toEqual(["file", "timer"]);
 });

@@ -1,3 +1,4 @@
+import { setImmediate as turn } from "node:timers";
 import { expect, it, jest } from "@jest/globals";
 
 const frame = () => new Promise((done) => requestAnimationFrame(done));
@@ -5,6 +6,19 @@ const work = (ms: number) => {
 	const end = process.hrtime.bigint() + BigInt(ms * 1e6);
 	while (process.hrtime.bigint() < end);
 };
+
+// A runner may take a turn of the loop between a test and its hooks. On jsdom the next frame is 16 ms away, so with
+// nothing else waiting one must not be drawn there. (First in the file: a frame after others may wait for another reason.)
+it("does not draw a frame a few turns after the last zero timer", async () => {
+	let drawn = false;
+	const id = requestAnimationFrame(() => {
+		drawn = true;
+	});
+	await new Promise((done) => setTimeout(done, 0));
+	for (let i = 0; i < 6; i++) await new Promise<void>((done) => turn(done));
+	cancelAnimationFrame(id);
+	expect(drawn).toBe(false);
+});
 
 it("draws a waiting frame when the test's fake timers have taken the clock", async () => {
 	let drawn = false;

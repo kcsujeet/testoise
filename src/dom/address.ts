@@ -801,9 +801,8 @@ let nested = 0,
 const paint = () => {
 	if (!asked.size) return;
 	// The order on jsdom: a frame is a timer on Node's own clock. What was set before its time came runs first, what is
-	// set after waits behind it. A step of a test takes long there, so a frame falls inside a row of them (a click by
-	// user-event is such a row). Here the steps are quick: a frame's time has come after a third of it, as for every
-	// short wait, or after two rounds of zero timers, whichever is first.
+	// set after waits behind it. A step of a test takes long there, so a frame falls inside a row of zero timers (a
+	// click by user-event is such a row). Here the steps are quick, so two rounds of them are enough.
 	const g = globalThis as any;
 	// (in a round after the first, any zero timer holds it: one that ran has asked for it)
 	if (
@@ -815,10 +814,10 @@ const paint = () => {
 		return void later(paint, 0);
 	}
 	const left = Math.max(0, due - time());
-	// A longer timer that is due before the frame comes first, also when it was set after the frame was asked for. Not while
-	// zero timers keep coming: a slower DOM is still in that row when the frame falls, and waiting would put it after.
-	if (!g.__queuedBefore?.(Infinity) && g.__dueBy?.(due))
-		return void later(paint, left);
+	// With no row to fall into, it is a short timer like any other: behind what is due before it, and over after a third
+	// of its time or once there is nothing else to do. Not at the next turn: a runner may take one between a test and
+	// its hooks, and on jsdom no frame is that close.
+	if (left > 1 && g.__idle?.()) return void later(paint, Math.ceil(left));
 	// The clock comes along, so that what is asked for next is counted from this frame.
 	if (left > 0) g.__skip?.(left);
 	const all = asked;
