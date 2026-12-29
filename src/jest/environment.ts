@@ -313,23 +313,7 @@ class PageEnvironment {
 		} else if (e.name === "test_start") {
 			g.__testStart?.();
 			g.__forget?.();
-		} else if (e.name === "test_done")
-			for (const x of e.test.errors.flat())
-				if (x?.matcherResult) x.matcherResult = this.plain(x.matcherResult);
-	}
-	// A failure's details go to Jest's main process: page nodes in them as a short text, not the whole page.
-	plain(v: any, d = 0): any {
-		if (!v || typeof v !== "object") return v;
-		if (v.nodeType && v.ownerDocument !== undefined)
-			return this.global.__brief.call(v);
-		if (d > 5) return v;
-		if (Array.isArray(v)) return v.map((x) => this.plain(x, d + 1));
-		const p = Object.getPrototypeOf(v);
-		if (p && p !== this.global.Object.prototype && p !== Object.prototype)
-			return v;
-		return Object.fromEntries(
-			Object.entries(v).map(([k, x]) => [k, this.plain(x, d + 1)]),
-		);
+		} else if (e.name === "test_done") shorten(e.test.errors);
 	}
 	async teardown() {
 		this.fakeTimers?.dispose();
@@ -352,6 +336,35 @@ class PageEnvironment {
  * An environment of your own can extend it.
  */
 export { PageEnvironment as default, PageEnvironment as TestEnvironment };
+
+// A failure's details go to Jest's main process without their classes, where a node would go round in circles through
+// its parent: each goes as a short text instead. Told by what testoise's nodes have, as one may be shown to an
+// environment with other globals than the page's.
+const shorten = (errors: any[]) => {
+	for (const x of errors.flat())
+		if (x?.matcherResult) x.matcherResult = plain(x.matcherResult);
+};
+const plain = (v: any, d = 0): any => {
+	if (!v || typeof v !== "object") return v;
+	const brief = v[Symbol.for("nodejs.util.inspect.custom")];
+	if (v.nodeType && brief) return brief.call(v);
+	if (d > 5) return v;
+	if (Array.isArray(v)) return v.map((x) => plain(x, d + 1));
+	const p = Object.getPrototypeOf(v);
+	if (p && Object.getPrototypeOf(p)) return v; // an instance of a class
+	return Object.fromEntries(
+		Object.entries(v).map(([k, x]) => [k, plain(x, d + 1)]),
+	);
+};
+
+// An environment that borrows our window but is not one of ours (on Jest's node environment, say).
+const listenForFailures = (env: any) => {
+	const theirs = env.handleTestEvent?.bind(env);
+	env.handleTestEvent = (event: any, state: any) => {
+		if (event.name === "test_done") shorten(event.test.errors);
+		return theirs?.(event, state);
+	};
+};
 
 // An environment that extends ours may listen to Jest's events itself and not pass them on, so the page hears of them here.
 const listen = (env: any) => {
@@ -377,7 +390,7 @@ const instead = (ours: (project: string) => boolean) => {
 			if (args[1] instanceof PageEnvironment) {
 				projects.add(id);
 				listen(args[1]);
-			}
+			} else if (ours(id)) listenForFailures(args[1]);
 			const Runtime = ours(id) ? Ours : of;
 			return Reflect.construct(Runtime, args, by === its ? Runtime : by);
 		},
