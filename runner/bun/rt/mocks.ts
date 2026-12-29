@@ -158,7 +158,8 @@ const eager = (factory: Function) =>
 			? m.then((x: any) => put(path, x, false))
 			: put(path, m, false);
 	}
-	if (known.has(path)) return put(path, factory(load), true);
+	// (On a module that is loaded already, what the factory does not name stays, as under `bun test`.)
+	if (known.has(path)) return put(path, factory(load), false);
 	forget(path);
 	pending.set(path, () => put(path, factory(load), true));
 };
