@@ -135,8 +135,9 @@ const addBlock = (mod: Mod, name: any, fn: any) => {
 	b.fn = fn;
 };
 // As `bun test` does: a `describe` callback runs after the file has loaded (and so may read what is declared below it),
-// each with its own inner ones before the next.
-export const collect = (b: Block) => {
+// each with its own inner ones before the next. One that returns a promise is waited for; one that fails is left out,
+// with all it holds, and `failed` is told.
+export const collect = async (b: Block, failed: (e: unknown) => void) => {
 	for (const k of b.kids) {
 		if (!("kids" in k)) continue;
 		const fn = k.fn;
@@ -144,12 +145,16 @@ export const collect = (b: Block) => {
 		if (fn) {
 			state.at = k;
 			try {
-				fn();
+				const done: any = fn();
+				if (done?.then) await done;
+			} catch (e) {
+				k.kids = [];
+				failed(e);
 			} finally {
 				state.at = state.root;
 			}
 		}
-		collect(k);
+		await collect(k, failed);
 	}
 };
 // printf signs as Bun fills them in from a row, and $name from a row that is an object.

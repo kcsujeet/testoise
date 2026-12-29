@@ -409,11 +409,16 @@ export const run = async (
 		strays.length = 0;
 		snapshots.open(file, out.snapshots);
 		// (A file that does not load is a failed test too; an error that comes between two tests is only an error.)
-		const unhandled = (e: any, fails = 0) => {
+		// (Where a file fails to load, `bun test` names no function.)
+		const unhandled = (
+			e: any,
+			fails = 0,
+			text = errorText(e).replace(/at <anonymous> \(([^()\n]*)\)\n$/, "at $1\n"),
+		) => {
 			out.errors++;
 			out.fail += fails;
 			say(
-				`\n# Unhandled error between tests\n-------------------------------\n${errorText(e).replace(/at <anonymous> \(([^()\n]*)\)\n$/, "at $1\n")}-------------------------------\n\n`,
+				`\n# Unhandled error between tests\n-------------------------------\n${text}-------------------------------\n\n`,
 			);
 		};
 		between = unhandled;
@@ -421,7 +426,7 @@ export const run = async (
 		try {
 			const before = counted.calls;
 			await files[file]!();
-			collect(state.root);
+			await collect(state.root, (e) => unhandled(e, 0, errorText(e)));
 			// (How many tests the file has declared: what is reported has to come to that, or cli.ts says so.)
 			const declared = (b: Block): [number, boolean] =>
 				b.kids.reduce<[number, boolean]>(
