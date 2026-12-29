@@ -341,7 +341,7 @@ export const run = async (
 	// Which set-up a run is of: its name says (cli.ts).
 	const setupOf = (run: string) => Number(run.match(/\t@(\d+)/)?.[1] ?? 0);
 	let ready: Promise<void> | null = null;
-	const flags: Flags & { globals?: string } = JSON.parse(
+	const flags: Flags & { globals?: string; retries?: number[] } = JSON.parse(
 			process.env.TESTOISE_FLAGS ?? "{}",
 		),
 		dir = process.env.TESTOISE_RUN_DIR!;
@@ -443,11 +443,11 @@ export const run = async (
 				);
 			const [tests, only] = declared(state.root);
 			out.declared = only || flags.only || flags.pattern ? 0 : tests;
-			await runFile(
-				state.root,
-				out,
-				flags.bail ? { ...flags, bail: flags.bail - before_ } : flags,
-			);
+			await runFile(state.root, out, {
+				...flags,
+				retry: flags.retries![setupOf(path)],
+				bail: flags.bail && flags.bail - before_,
+			});
 			// (A rejection nobody caught is told once the loop has turned: without this one left by the last test, an `afterAll`
 			// or the file itself was lost, and the run ended with 0.)
 			await new Promise((ok) => realImmediate(ok));

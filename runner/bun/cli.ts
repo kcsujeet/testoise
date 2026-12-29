@@ -83,7 +83,7 @@ const flags: any = {
 	filterAt = new Set<number>(); // where they stand: `-t save save` has the word twice
 let rebuild = false,
 	update = false,
-	rerun = 1;
+	rerun = 0; // (not asked for: each set-up's own `rerunEach`)
 // Each `-c` is a set-up of its own (its preloads and its files): a suite run several ways is one program and one run.
 const configs: string[] = [],
 	conditions: string[] = [];
@@ -145,9 +145,15 @@ const KNOWN = [
 	"retry",
 	"rerunEach",
 ];
-const setups: { config: string; preloads: string[]; all: string[] }[] = [];
+const setups: {
+	config: string;
+	preloads: string[];
+	all: string[];
+	retry: number;
+	rerun: number;
+}[] = [];
 let reactCompiler: boolean | string | undefined;
-for (const [i, config] of configs.entries()) {
+for (const config of configs) {
 	const bunfig: any = existsSync(config)
 		? Bun.TOML.parse(readFileSync(config, "utf8"))
 		: {};
@@ -166,12 +172,10 @@ for (const [i, config] of configs.entries()) {
 		"macros",
 	])
 		if (k in bunfig) await hand(`bunfig.toml ${k} is not supported`);
-	if (!i) {
-		flags.retry ??= test.retry;
-		if (rerun === 1 && test.rerunEach) rerun = test.rerunEach;
-	}
 	setups.push({
 		config,
+		retry: flags.retry ?? test.retry ?? 0,
+		rerun: rerun || test.rerunEach || 1,
 		preloads: [test.preload ?? []]
 			.flat()
 			.map((p: string) => Bun.resolveSync(p, cwd)),
@@ -350,7 +354,12 @@ const build = async (free: () => void) => {
 	];
 	keep(
 		out + "/inputs.json",
-		JSON.stringify({ bun, tests: inputs, paths, stamp: stamp(paths) }),
+		JSON.stringify({
+			bun,
+			tests: inputs,
+			paths,
+			stamp: stamp(paths),
+		}),
 	);
 	if (process.env.TESTOISE_VERBOSE)
 		process.stderr.write(
@@ -455,7 +464,11 @@ const env: any = {
 	MallocLargeCache: "0",
 	TESTOISE_OUT: out,
 	TESTOISE_HERE: here,
-	TESTOISE_FLAGS: JSON.stringify({ ...flags, update }),
+	TESTOISE_FLAGS: JSON.stringify({
+		...flags,
+		update,
+		retries: setups.map((s) => s.retry),
+	}),
 	TESTOISE_REWIND: rewind,
 	...(process.platform === "linux" && rewind
 		? { LD_PRELOAD: rewind /* it stands in for the system's madvise */ }
@@ -507,8 +520,8 @@ const runs = setups.flatMap((s, i) =>
 	mine
 		.filter((f) => s.all.includes(f))
 		.flatMap((f) =>
-			rerun > 1
-				? Array.from({ length: rerun }, (_, k) => `${f}${tag(i)}\t${k + 1}`)
+			s.rerun > 1
+				? Array.from({ length: s.rerun }, (_, k) => `${f}${tag(i)}\t${k + 1}`)
 				: [f + tag(i)],
 		),
 );
