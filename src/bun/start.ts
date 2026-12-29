@@ -70,6 +70,9 @@ export const startTestoiseDom = (options: PageOptions = {}) => {
 	const performance = ownPerf(),
 		began = Date.now() - performance.now();
 	for (const k of REPLACED) Reflect.deleteProperty(g, k);
+	// `--isolate` and `--parallel` give each test file a realm of its own, and what the optimising JIT made is thrown away
+	// with it: code runs 100 times longer before it is compiled. A hot loop still gets there.
+	(Bun.unsafe as any).setJITPolicy?.(100);
 	Object.assign(g, {
 		performance,
 		__nodeToo: true,
