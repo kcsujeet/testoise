@@ -113,6 +113,16 @@ module.exports = () => {
 			.split(" ");
 		return Math.round(((all - files) * PAGE) / 1e6);
 	};
+	// What a process has written and shares with nobody: what it holds beyond what a fork shares with its parent, and what a
+	// Mac calls its footprint. (statm counts the shared pages as the copy's own.)
+	const sizeOf = (pid) => {
+		try {
+			const s = fs.readFileSync(`/proc/${pid}/smaps_rollup`, "latin1");
+			return (Number(s.match(/Private_Dirty:\s+(\d+)/)[1]) * 1024) / 1e6;
+		} catch {
+			return 0;
+		}
+	};
 	const rusage = () => {
 		const b = new BigInt64Array(18);
 		s.getrusage(0, ptr(b));
@@ -131,6 +141,7 @@ module.exports = () => {
 		note,
 		remake,
 		footprint,
+		sizeOf,
 		peak: () => Math.round(rusage().most),
 		written: () => Math.round((rusage().faults * PAGE) / 1e6),
 		// As proc_pid_rusage's columns in zygote.cjs: instructions and clock ticks are not known here, times in 24ths of a microsecond.

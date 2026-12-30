@@ -903,9 +903,8 @@ export const startTestoiseDom = (options) => start({ ...options, speedEdits: fal
 		run: here + "/rt/run.ts",
 		// More code compiled ahead is less to translate in each copy, and more memory for the compiler: at 24 MB it takes
 		// about 0.55 GB, and a suite of 13,000 modules runs about as fast as with all of it compiled.
-		// On Linux the same code takes it half as much again, the most of anything in a run of a few hundred files: there
-		// 16 MB, which takes such a run no longer. With thousands of files what is left out is translated too often.
-		core: Number(process.env.TESTOISE_CORE ?? (process.platform === "linux" && files.length < 1000 ? 16e6 : 24e6)),
+		// On Linux the same code takes it half as much again, the most of anything in a run: there 16 MB.
+		core: Number(process.env.TESTOISE_CORE ?? (process.platform === "linux" ? 16e6 : 24e6)),
 		asyncWrap,
 	});
 	// Every file the build loaded.
