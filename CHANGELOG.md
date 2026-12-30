@@ -10,6 +10,7 @@ All notable changes to this project will be documented in this file.
 - The same for `bun test`: `@ilamy/testoise/bun/dom` as a preload, or `startTestoiseDom` from `@ilamy/testoise/bun/dom/start`.
 - Lazy variables have a path of their own: `@ilamy/testoise/<runner>/lazy-vars`. The old paths (`@ilamy/testoise/<runner>`) still work.
 - `TestEnvironment` from `@ilamy/testoise/jest/dom`, for a Jest environment of your own that builds on testoise.
+- `@ilamy/testoise/lint`: ESLint and Oxlint rules that find slow tests. They work without the rest of testoise.
 
 ### Changed
 - In Jest, a package that a test file gives a setting (`notifyManager.setScheduler(...)`) is loaded again for the next file.

@@ -9,6 +9,7 @@ export default defineConfig([
 			"src/node.ts",
 			"src/core.ts",
 			"src/vitest/plugin.ts",
+			"src/lint/index.ts",
 		],
 		format: ["esm"],
 		dts: true,

@@ -358,6 +358,21 @@ Suite wrapper for simplified type inference across a suite. Provides a typed `ap
 
 ---
 
+## Lint Rules for Slow Tests
+
+These work on their own, in any codebase with Jest, Vitest, Bun or Node tests. They point out tests that are slow for no good reason, such as one that sleeps for half a second or waits for something that never appears.
+
+```js
+// eslint.config.js
+import testoise from "@ilamy/testoise/lint";
+
+export default [testoise.configs.recommended];
+```
+
+They need ESLint 9 or later, or Oxlint. See [the rules](https://github.com/kcsujeet/testoise/blob/main/docs/lint.md) and [how they were measured](https://github.com/kcsujeet/testoise/blob/main/docs/lint-report.md).
+
+---
+
 ## Support
 
 | | Jest | Vitest | Bun | Node.js |
