@@ -73,6 +73,8 @@ export const wrap = (
 			Object.defineProperty(module.exports, "__esModule", { value: true });
 	} else Object.defineProperty(module.exports, "__esModule", { value: true });
 	const out = module.exports;
+	// (An importer's copy of the names, translate.ts, takes what is written into one back here.)
+	Object.defineProperty(out, Symbol.for("testoise.writes"), { value: true });
 	const e: Entry = {
 		load,
 		over: {},
@@ -240,19 +242,21 @@ const takeAgain = () => takers.forEach((take) => take());
 	put();
 	takeAgain();
 	const restore = spy.mockRestore.bind(spy),
-		back = () => {
-			restore();
+		takeAway = () => {
 			delete e.over[name];
 			if (had) e.over[name] = before;
 			live.delete(spy);
 			takeAgain();
 		};
 	Object.defineProperty(spy, "mockRestore", {
-		value: back,
+		value: () => {
+			restore();
+			takeAway();
+		},
 		configurable: true,
 		writable: true,
 	});
-	live.set(spy, back);
+	live.set(spy, takeAway);
 	return spy;
 };
 // The export is read through a mock function until it is restored.

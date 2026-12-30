@@ -40,6 +40,8 @@ var __create = Object.create, __getProtoOf = Object.getPrototypeOf, __getOwnProp
 function __accessProp(key) { return this[key]; }
 var __def = Object.defineProperty, __names = Object.getOwnPropertyNames, __own = Object.prototype.hasOwnProperty;
 function __read(key) { return this[key]; }
+function __write(key, value) { this[key] = value; }
+var __writes = Symbol.for("testoise.writes");
 function __r(i) {
 	var m = __c[i];
 	if (m !== void 0) return m.exports;
@@ -56,9 +58,11 @@ var __toESM = (mod, isNodeMode) => {
 	}
 	var target = mod != null ? Object.create(Object.getPrototypeOf(mod)) : {};
 	to = isNodeMode || !mod || !mod.__esModule || !__own.call(mod, "default") ? __def(target, "default", { value: mod, enumerable: true }) : target;
-	if (object || typeof mod === "function")
+	if (object || typeof mod === "function") {
+		var writes = object && mod[__writes] === true;
 		for (let key of __names(mod))
-			if (!__own.call(to, key)) __def(to, key, { get: __read.bind(mod, key), enumerable: true });
+			if (!__own.call(to, key)) __def(to, key, { get: __read.bind(mod, key), set: writes ? __write.bind(mod, key) : void 0, enumerable: true });
+	}
 	if (object) cache.set(mod, to);
 	return to;
 };

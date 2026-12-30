@@ -53,11 +53,61 @@ const jestExpect = () =>
 // `bun test` runs in UTC unless TZ says otherwise, without setting the variable.
 if (!process.env.TZ)
 	import.meta.require(["bun", "jsc"].join(":")).setTimeZone("Etc/UTC");
+// Jest's `restoreAllMocks` puts back what was spied on and leaves the mock functions as they are: a test (or a mock's
+// factory) that still holds one goes on calling it. Bun's empties them too.
+const jestSpies = (apis: any[]) => {
+	const putBack: (() => void)[] = [];
+	for (const api of apis) {
+		const spy = api.spyOn;
+		api.spyOn = (object: any, key: PropertyKey, ...access: unknown[]) => {
+			const own = Object.getOwnPropertyDescriptor(object, key),
+				was = access.length ? undefined : object[key],
+				made = spy.call(api, object, key, ...access);
+			if (made !== was)
+				putBack.push(() => {
+					if (own) Object.defineProperty(object, key, own);
+					else delete object[key];
+				});
+			return made;
+		};
+	}
+	return () => {
+		for (const back of putBack.splice(0).reverse()) back();
+	};
+};
+// Jest's faked timers bring a `Date` of their own, which starts where the one in place stands; a library that had put
+// another `Date` there (MockDate) is back once the timers are real.
+const jestDate = (api: any) => {
+	const Own = Date,
+		{ useFakeTimers, useRealTimers } = api;
+	let covered: DateConstructor | null = null;
+	api.useFakeTimers = (options?: any) => {
+		const at = options?.now ?? Date.now();
+		if (globalThis.Date !== Own) {
+			covered = Date;
+			globalThis.Date = Own;
+		}
+		useFakeTimers.call(api, options);
+		B.setSystemTime(at);
+		return api;
+	};
+	api.useRealTimers = () => {
+		useRealTimers.call(api);
+		if (covered) globalThis.Date = covered;
+		covered = null;
+		return api;
+	};
+};
+let restoreJestSpies: (() => void) | null = null;
+if (process.env.TESTOISE_JEST) {
+	restoreJestSpies = jestSpies([B.jest, B.vi]);
+	jestDate(B.jest);
+}
 export const expect = process.env.TESTOISE_JEST ? jestExpect() : B.expect,
 	jest = B.jest,
 	vi = B.vi,
 	mock = B.mock,
-	spyOn = B.spyOn,
+	spyOn = process.env.TESTOISE_JEST ? B.jest.spyOn : B.spyOn,
 	setSystemTime = B.setSystemTime,
 	expectTypeOf = B.expectTypeOf;
 
@@ -421,7 +471,7 @@ jest.restoreAllMocks =
 	vi.restoreAllMocks =
 	mock.restore =
 		(...a: any[]) => {
-			const r = restoreAll.apply(jest, a);
+			const r = restoreJestSpies ? restoreJestSpies() : restoreAll.apply(jest, a);
 			restoreSpies();
 			for (const back of [...replaced].reverse()) back();
 			return r;
