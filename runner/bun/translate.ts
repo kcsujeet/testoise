@@ -288,7 +288,8 @@ export const translate = async (
 		put(/__toESM\((?:__require|require)\("tt#(\d+)"\), 1\)/g, (i) =>
 			modules[i]!.ns === "mockable" ? `__toESM(__r(${i}))` : `__toESM(__r(${i}), 1)`,
 		);
-		put(/(?<![.\w$])(?:__require|require)\("tt#(\d+)"\)/g, (i) => `__r(${i})`);
+		// (`...require(…)` is a call of ours too: only a single dot before it makes it a member.)
+		put(/(?<![\w$]|(?<!\.\.)\.)(?:__require|require)\("tt#(\d+)"\)/g, (i) => `__r(${i})`);
 		// (Bun leaves a comment written inside `import(…)` there: its lines stay.)
 		put(/(?<![.\w$])import\(((?:\s|\/\/[^\n]*\n|\/\*[\s\S]*?\*\/)*)"tt#(\d+)"\s*\)/g, (i, before) => {
 			const lines = before.replace(/[^\n]/g, "");
@@ -299,7 +300,7 @@ export const translate = async (
 		// (What is left of `import.meta` would be a syntax error outside a module, and in a string it stays as it is.)
 		if (code.includes("import.meta") && !compiles(code))
 			code = code.replace(/(?<![.\w$])import\.meta\b/g, `__meta(${JSON.stringify(m.path)})`);
-		m.needs = /(?<![.\w$])require\b/.test(code);
+		m.needs = /(?<![\w$]|(?<!\.\.)\.)require\b/.test(code);
 		m.strict =
 			m.ns === "file" &&
 			(/\.(m[jt]s|tsx?)$/.test(m.path) ||
