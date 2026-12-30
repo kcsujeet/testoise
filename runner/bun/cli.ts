@@ -464,7 +464,7 @@ const bunTest = async (
 		],
 		{
 			cwd,
-			env: { ...process.env, ...TURNS },
+			env: { ...process.env, ...TURNS, ...(fromJest(cwd) && { TESTOISE_JEST: "1" }) },
 			stdin: "ignore",
 			stdout: "pipe",
 			stderr: "pipe",
