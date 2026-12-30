@@ -1,6 +1,6 @@
 // What a project written for Jest expects of `jest` and `expect` and Bun does otherwise. In the program and in the
 // `bun test` the runner starts, when the project is from Jest (TESTOISE_JEST).
-import * as bun from "bun:test";
+import type * as bun from "bun:test";
 
 const install = () => {
 	const B = import.meta.require(["bun", "test"].join(":")) as typeof bun;
@@ -79,11 +79,15 @@ const install = () => {
 	};
 
 	// Jest only warns when timers are moved while none are faked; Bun throws.
-	for (const name of Object.keys(jest).filter((k) => /^(run|advance)/.test(k))) {
+	for (const name of Object.keys(jest).filter((k) =>
+		/^(run|advance)/.test(k),
+	)) {
 		const move = jest[name];
 		jest[name] = (...a: unknown[]) => {
 			if ((globalThis as any).__fakeClock) return move.apply(jest, a);
-			console.warn(`jest.${name}() was called but the timers are not faked. Call jest.useFakeTimers() first.`);
+			console.warn(
+				`jest.${name}() was called but the timers are not faked. Call jest.useFakeTimers() first.`,
+			);
 			return name.endsWith("Async") ? Promise.resolve(jest) : jest;
 		};
 	}
@@ -91,7 +95,9 @@ const install = () => {
 	// Jest holds two errors equal by their messages alone.
 	B.expect.addEqualityTesters([
 		(a: unknown, b: unknown) =>
-			a instanceof Error && b instanceof Error ? a.message === b.message : undefined,
+			a instanceof Error && b instanceof Error
+				? a.message === b.message
+				: undefined,
 	]);
 
 	// jsdom has no `Request`, and what a test under it has in its place keeps a relative address as it was given (a mock of
@@ -103,7 +109,12 @@ const install = () => {
 				const relative = typeof input === "string" && !URL.canParse(input);
 				const request = Reflect.construct(
 					target,
-					[relative ? new URL(input, globalThis.location?.href ?? "http://localhost/") : input, init],
+					[
+						relative
+							? new URL(input, globalThis.location?.href ?? "http://localhost/")
+							: input,
+						init,
+					],
 					made,
 				);
 				if (relative) Object.defineProperty(request, "url", { value: input });

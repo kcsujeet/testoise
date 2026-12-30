@@ -74,7 +74,8 @@ export const wrap = (
 	} else Object.defineProperty(module.exports, "__esModule", { value: true });
 	const out = module.exports;
 	// (An importer's copy of the names, translate.ts, takes what is written into one back here.)
-	if (process.env.TESTOISE_JEST) Object.defineProperty(out, Symbol.for("testoise.writes"), { value: true });
+	if (process.env.TESTOISE_JEST)
+		Object.defineProperty(out, Symbol.for("testoise.writes"), { value: true });
 	const e: Entry = {
 		load,
 		over: {},
@@ -284,8 +285,16 @@ const spyGetter = (e: Entry, name: string) => {
 			live.delete(spy);
 			takeAgain();
 		};
-	Object.defineProperty(e.over, name, { enumerable: true, configurable: true, get: spy });
-	Object.defineProperty(spy, "mockRestore", { value: back, configurable: true, writable: true });
+	Object.defineProperty(e.over, name, {
+		enumerable: true,
+		configurable: true,
+		get: spy,
+	});
+	Object.defineProperty(spy, "mockRestore", {
+		value: back,
+		configurable: true,
+		writable: true,
+	});
 	live.set(spy, back);
 	takeAgain();
 	return spy;

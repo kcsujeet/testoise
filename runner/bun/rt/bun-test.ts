@@ -46,7 +46,11 @@ const jestExpect = () =>
 		apply: (target, self, args) => {
 			const expectation = Reflect.apply(target, self, args),
 				actual = args[0];
-			if (actual && typeof actual.then === "function" && !(actual instanceof Promise))
+			if (
+				actual &&
+				typeof actual.then === "function" &&
+				!(actual instanceof Promise)
+			)
 				asJest(expectation, actual);
 			return expectation;
 		},
@@ -141,7 +145,8 @@ const loaded = new Set<string>();
 	load: (spec: string) => Promise<unknown>,
 ) => {
 	// (Under Jest an `import()` is a `require` after a microtask: it takes no turn there.)
-	if (!restoreJest && !loaded.has(spec)) await new Promise<void>((ok) => queued(ok, []));
+	if (!restoreJest && !loaded.has(spec))
+		await new Promise<void>((ok) => queued(ok, []));
 	const module = await load(spec);
 	loaded.add(spec);
 	return module;
