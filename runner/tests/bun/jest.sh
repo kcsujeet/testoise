@@ -34,7 +34,18 @@ test('clearing the timers puts the clock back', () => {
   jest.advanceTimersByTime(500); jest.clearAllTimers()
   expect([performance.now(), Date.now()]).toEqual(at); jest.useRealTimers()
 })
+test('a spy on a timer stays when the timers are cleared', () => {
+  jest.useFakeTimers(); const at = Date.now(); jest.spyOn(globalThis, 'setTimeout')
+  jest.advanceTimersByTime(500); jest.clearAllTimers()
+  let ran = false; setTimeout(() => (ran = true), 10); jest.advanceTimersByTime(10)
+  expect(setTimeout).toHaveBeenCalledTimes(1); expect(ran).toBe(true); expect(Date.now()).toBe(at + 10)
+  jest.restoreAllMocks(); jest.useRealTimers()
+})
 test('timers moved while not faked', () => { jest.runOnlyPendingTimers() })
+test('faked timers move', () => {
+  jest.useFakeTimers(); let ran = false; setTimeout(() => (ran = true), 10); jest.advanceTimersByTime(10)
+  expect(ran).toBe(true); jest.useRealTimers()
+})
 test('errors are equal by message', () => expect(new Error('a', {cause: 1})).toEqual(new Error('a')))
 test('a relative request keeps its address', () => expect(new Request('/x').url).toBe('/x'))
 test.each([1, [2, 3]])('a row among others is one argument %#', (row, ...rest) => expect(rest.filter((r) => typeof r !== 'function')).toEqual([]))
@@ -49,5 +60,5 @@ run() { TESTOISE_NO_RECHECK=1 bun --no-env-file --no-install "$front/cli.ts" > "
 run plain.log
 echo '{}' > jest.config.json
 run out.log
-if grep -q "^ 16 pass" out.log && grep -q "^ 0 fail" out.log && ! grep -q "^ 0 fail" plain.log; then echo "ok   as under Jest"
+if grep -q "^ 18 pass" out.log && grep -q "^ 0 fail" out.log && ! grep -q "^ 0 fail" plain.log; then echo "ok   as under Jest"
 else echo "FAIL as under Jest"; cat out.log; grep "^(pass)\|^ *[0-9]* [pf]a" plain.log; exit 1; fi

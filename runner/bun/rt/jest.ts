@@ -2,6 +2,16 @@
 // `bun test` the runner starts, when the project is from Jest (TESTOISE_JEST).
 import type * as bun from "bun:test";
 
+// The globals Bun's faked timers put functions of their own on.
+const TIMERS = [
+	"setTimeout",
+	"clearTimeout",
+	"setInterval",
+	"clearInterval",
+	"requestAnimationFrame",
+];
+const timers = () => TIMERS.map((name) => (globalThis as any)[name]);
+
 const install = () => {
 	const B = import.meta.require(["bun", "test"].join(":")) as typeof bun;
 	const jest = B.jest as any,
@@ -39,6 +49,8 @@ const install = () => {
 		object[key] = value;
 		return handle;
 	};
+	// Bun's own answer: `__fakeClock` is set by testoise's page alone, and a project may run without it.
+	const faked = () => jest.isFakeTimers();
 	const restoreAll = () => {
 		for (const back of spied.splice(0).reverse()) back();
 		for (const back of [...replaced].reverse()) back();
@@ -50,16 +62,20 @@ const install = () => {
 	const Own = Date,
 		{ useFakeTimers, useRealTimers, clearAllTimers } = jest;
 	let covered: DateConstructor | null = null,
-		options: any;
+		options: any,
+		started = 0,
+		installed: unknown[] = [];
 	jest.useFakeTimers = (given?: any) => {
 		options = given;
 		const at = given?.now ?? Date.now();
+		started = Number(at);
 		if (globalThis.Date !== Own) {
 			covered = Date;
 			globalThis.Date = Own;
 		}
 		useFakeTimers.call(jest, given);
 		B.setSystemTime(at);
+		installed = timers();
 		return jest;
 	};
 	jest.useRealTimers = () => {
@@ -69,11 +85,17 @@ const install = () => {
 		return jest;
 	};
 	jest.clearAllTimers = () => {
-		if (!(globalThis as any).__fakeClock) clearAllTimers.call(jest);
-		else {
+		if (!faked()) clearAllTimers.call(jest);
+		else if (timers().some((timer, i) => timer !== installed[i])) {
+			// A test has its own function on one (a spy on `setTimeout`, say): faking them anew would take it off. So the
+			// timers are dropped and the date put back, and `performance.now` goes on from where it is.
+			clearAllTimers.call(jest);
+			B.setSystemTime(started);
+		} else {
 			const began = Date.now() - performance.now();
 			useFakeTimers.call(jest, options);
 			B.setSystemTime(began);
+			installed = timers();
 		}
 		return jest;
 	};
@@ -84,7 +106,7 @@ const install = () => {
 	)) {
 		const move = jest[name];
 		jest[name] = (...a: unknown[]) => {
-			if ((globalThis as any).__fakeClock) return move.apply(jest, a);
+			if (faked()) return move.apply(jest, a);
 			console.warn(
 				`jest.${name}() was called but the timers are not faked. Call jest.useFakeTimers() first.`,
 			);
