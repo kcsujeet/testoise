@@ -62,12 +62,25 @@ const replacers = (cwd: string) => {
 		}
 	return out;
 };
+// A project that still has its Jest config is one moved from Jest: its tests count on two things Jest does and `bun test`
+// does not (see `standing` below, and `spyOn` on a getter in rt/mocks.ts).
+export const JEST_CONFIGS = ["js", "ts", "mjs", "cjs", "cts", "json"].map((e) => "jest.config." + e);
+export const fromJest = (cwd: string) => {
+	if (JEST_CONFIGS.some((f) => existsSync(join(cwd, f)))) return true;
+	try {
+		return "jest" in JSON.parse(readFileSync(join(cwd, "package.json"), "utf8"));
+	} catch {
+		return false;
+	}
+};
 // `__mocks__` folders, used as `bun test` uses them, where `jest.mock` names a module without a factory: a file beside
-// the module stands in for it, and so does one in the project's own folder named after a package.
+// the module stands in for it, and so does one in the project's own folder named after a package. In a project from
+// Jest, one named after a package stands in for it wherever it is imported (`standing`), from whichever folder.
 const EXT = /\.[mc]?[jt]sx?$/;
-const manualMocks = (cwd: string) => {
+const manualMocks = (cwd: string, jest: boolean) => {
 	const beside = new Map<string, string>(),
 		packages = new Map<string, string>(),
+		standing = new Map<string, string>(),
 		files: string[] = [],
 		dirs = [cwd];
 	for (let i = 0; i < dirs.length; i++)
@@ -85,13 +98,15 @@ const manualMocks = (cwd: string) => {
 			.map((x) => folder + "/" + name + x)
 			.find((x) => existsSync(x));
 		if (near) beside.set(near, f);
-		else if (folder === cwd)
+		else if (folder === cwd || jest)
 			try {
 				const p = Bun.resolveSync(name, folder);
-				if (p.includes("/node_modules/")) packages.set(p, f);
+				if (!p.includes("/node_modules/")) continue;
+				packages.set(p, f);
+				if (jest) standing.set(p, f);
 			} catch {}
 	}
-	return { files, beside, packages };
+	return { files, beside, packages, standing };
 };
 
 // The wrapper of a mocked ES module is CommonJS. An importer the bundler takes for Node's kind (`"type": "module"`,
@@ -222,6 +237,15 @@ const asyncWrap = (given: string) => {
 		"\n})();\n"
 	);
 	return masked ? masked.back(out) : out;
+};
+
+// Jest lets a test assign to a module's export (`jest.mocked(constants).NODE_ENV = 'x'`), and its importers read the new
+// value. Looked for in a test's own text: the names a file imports whole and writes into.
+const writesInto = (src: string, name: string) => {
+	const ns = name.replace(/\$/g, "\\$");
+	return new RegExp(
+		`(?<![\\w$.])(?:(?:jest|vi)\\.mocked\\(\\s*${ns}\\s*\\)|\\(\\s*${ns}\\s+as\\s+[\\w$]+\\s*\\)|${ns})\\.[\\w$]+\\s*=(?![=>])`,
+	).test(src);
 };
 
 // A mock has to be in place before the modules it is for are loaded: as Jest's transform does, a file's `jest.mock` calls
@@ -474,7 +498,9 @@ export const build = async (
 	const mocked = new Map<string, boolean>(); // module path -> mocked without a factory somewhere
 	const keys = new Map<string, Set<string>>(); // what the factories of a module no loader reads give it
 	const preloads = [...new Set(setups.flat())];
-	const manual = manualMocks(cwd);
+	const jest = fromJest(cwd);
+	const manual = manualMocks(cwd, jest);
+	for (const p of manual.standing.keys()) mocked.set(p, false);
 	const ours = [...new Set([...preloads, ...files, ...replacers(cwd), ...manual.files])];
 	// Bun's plugins a preload registers hold for the build too: such a preload exports the plugin as its default.
 	const plugins: any[] = [];
@@ -538,12 +564,9 @@ export const build = async (
 		for (const m of src.matchAll(
 			/\bimport\s+\*\s+as\s+([\w$]+)\s+from\s*(["'])([^"'\n]+)\2/g,
 		)) {
-			if (
-				!new RegExp(`\\bspyOn\\(\\s*${m[1]!.replace(/\$/g, "\\$")}\\s*,`).test(
-					src,
-				)
-			)
-				continue;
+			const spies = new RegExp(`\\bspyOn\\(\\s*${m[1]!.replace(/\$/g, "\\$")}\\s*,`).test(src),
+				writes = jest && writesInto(src, m[1]!);
+			if (!spies && !writes) continue;
 			let p: string;
 			try {
 				p = Bun.resolveSync(m[3]!, dirname(f));
@@ -552,7 +575,7 @@ export const build = async (
 			}
 			if (!p.startsWith("/")) continue;
 			if (!mocked.has(p)) mocked.set(p, false);
-			(spied.get(f) ?? spied.set(f, new Map()).get(f)!).set(m[1]!, [p, m[3]!]);
+			if (spies) (spied.get(f) ?? spied.set(f, new Map()).get(f)!).set(m[1]!, [p, m[3]!]);
 		}
 	}
 	// (What an importer may write for it: the file's name, or its folder's for an index; a package's name, or the last
@@ -668,7 +691,8 @@ export const build = async (
 						({ path: wrap }: any) => {
 							const path = wrap.slice(5),
 								code = CODE.test(path),
-								byHand = manual.beside.get(path) ?? manual.packages.get(path);
+								byHand = manual.beside.get(path) ?? manual.packages.get(path),
+								stands = manual.standing.get(path);
 							const src = code ? readFileSync(path, "utf8") : "",
 								esm = !code || ESM.test(src);
 							// (`bun test` fails a file that imports a module that does not parse, mocked or not.)
@@ -693,10 +717,13 @@ export const build = async (
 							const real = code
 								? `() => require(${JSON.stringify(path + "?real")})`
 								: "() => ({})";
+							const inPlace = stands
+								? `, { load: () => require(${JSON.stringify(stands)}), names: ${JSON.stringify([...exportsOf(stands)])} }`
+								: "";
 							return {
 								loader: "js",
 								resolveDir: dirname(path),
-								contents: `require(${JSON.stringify(here + "/rt/mocks.ts")}).wrap(module, ${JSON.stringify(path)}, ${real}, ${JSON.stringify(names)}${open ? ", true" : ""})`,
+								contents: `require(${JSON.stringify(here + "/rt/mocks.ts")}).wrap(module, ${JSON.stringify(path)}, ${real}, ${JSON.stringify(names)}, ${open}${inPlace})`,
 							};
 						},
 					);

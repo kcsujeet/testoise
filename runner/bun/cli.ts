@@ -18,7 +18,7 @@ import { engines } from "../core/engine";
 import { merge } from "../core/formats";
 import { limit, silent, stopped, watch } from "../core/guard";
 import { rewind as library } from "../native";
-import { testFiles } from "./build";
+import { fromJest, JEST_CONFIGS, testFiles } from "./build";
 
 takeAlong();
 const cwd = process.cwd(),
@@ -278,6 +278,7 @@ const settings = [
 	"package-lock.json",
 	"pnpm-lock.yaml",
 	"yarn.lock",
+	...JEST_CONFIGS,
 ].map((f) => resolve(cwd, f));
 const current = () => {
 	try {
@@ -514,6 +515,7 @@ const env: any = {
 	...process.env,
 	...TURNS,
 	NODE_ENV_SET: "1",
+	...(fromJest(cwd) && { TESTOISE_JEST: "1" }),
 	BUN_JSC_useConcurrentGC: "0",
 	BUN_JSC_numberOfGCMarkers: "1",
 	BUN_JSC_useConcurrentJIT: "0",

@@ -3,10 +3,57 @@ import { restoreSpies } from "./mocks";
 // What `bun:test` is inside the program: the scheduler's test, describe and hooks; expect, mock and spyOn are Bun's own.
 const B = import.meta.require(["bun", "test"].join(":"));
 (globalThis as any).__testoiseRequire = import.meta.require;
+// Jest's `.resolves` and `.rejects` answer with what `then` returns. React's `act` returns nothing from it, so under Jest
+// such an assertion is not waited for and the test goes on while the call is still under way. Bun waits, and a test
+// written in Jest then ends differently. In a project from Jest a thenable that is no promise is asked as Jest asks it.
+const asJest = (expectation: any, actual: PromiseLike<unknown>) => {
+	for (const kind of ["resolves", "rejects"]) {
+		const matchers = (not: boolean): any =>
+			new Proxy(
+				{},
+				{
+					get: (_, name: string) =>
+						name === "not"
+							? matchers(!not)
+							: (...args: unknown[]) => {
+									const check = (rejected: boolean, value: unknown) => {
+										if (rejected !== (kind === "rejects"))
+											throw new Error(
+												`Expected a promise that ${kind}, but it ${rejected ? "rejected" : "resolved"}: ${Bun.inspect(value)}`,
+											);
+										const e = B.expect(
+											rejected && name.startsWith("toThrow")
+												? () => {
+														throw value;
+													}
+												: value,
+										);
+										(not ? e.not : e)[name](...args);
+									};
+									return actual.then(
+										(v) => check(false, v),
+										(e) => check(true, e),
+									);
+								},
+				},
+			);
+		Object.defineProperty(expectation, kind, { get: () => matchers(false) });
+	}
+};
+const jestExpect = () =>
+	new Proxy(B.expect, {
+		apply: (target, self, args) => {
+			const expectation = Reflect.apply(target, self, args),
+				actual = args[0];
+			if (actual && typeof actual.then === "function" && !(actual instanceof Promise))
+				asJest(expectation, actual);
+			return expectation;
+		},
+	});
 // `bun test` runs in UTC unless TZ says otherwise, without setting the variable.
 if (!process.env.TZ)
 	import.meta.require(["bun", "jsc"].join(":")).setTimeZone("Etc/UTC");
-export const expect = B.expect,
+export const expect = process.env.TESTOISE_JEST ? jestExpect() : B.expect,
 	jest = B.jest,
 	vi = B.vi,
 	mock = B.mock,
@@ -353,6 +400,22 @@ B.expect.getState = () => ({
 	testPath: state.path,
 	assertionCalls: counted.calls,
 });
+// Jest's, which Bun lacks: a property holds another value until the mocks are restored.
+const replaced = new Set<() => void>();
+jest.replaceProperty ??= (object: any, key: PropertyKey, value: unknown) => {
+	const before = object[key],
+		restore = () => {
+			object[key] = before;
+			replaced.delete(restore);
+		},
+		replaceValue = (v: unknown) => {
+			object[key] = v;
+			return property;
+		},
+		property = { replaceValue, restore };
+	replaced.add(restore);
+	return replaceValue(value);
+};
 const restoreAll = jest.restoreAllMocks;
 jest.restoreAllMocks =
 	vi.restoreAllMocks =
@@ -360,6 +423,7 @@ jest.restoreAllMocks =
 		(...a: any[]) => {
 			const r = restoreAll.apply(jest, a);
 			restoreSpies();
+			for (const back of [...replaced].reverse()) back();
 			return r;
 		};
 // (Bun's `vi.waitFor` and `waitUntil` ask its own runner for the running test: ours.)
