@@ -309,7 +309,8 @@ const build = async (free: () => void) => {
 		],
 		{
 			cwd,
-			env: { ...process.env, ...FREED },
+			// (And the engine told it has 500 MB to work in: it cleans up sooner, a fifth less at the peak in the same time.)
+			env: { BUN_JSC_forceRAMSize: "500000000", ...process.env, ...FREED },
 			stdin: Buffer.from(
 				JSON.stringify([
 					cwd,

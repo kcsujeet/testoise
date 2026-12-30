@@ -2,7 +2,7 @@
 // so the builder holds one batch of modules and never the whole suite. What a module imports is reached through a table of
 // factories, as a bundle would reach it. The modules most test files load are compiled ahead; the rest are read from disk.
 import { createRequire, isBuiltin } from "node:module";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { closeSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, resolve } from "node:path";
 
 type Module = {
@@ -441,8 +441,16 @@ export const translate = async (
 			get lines() {
 				return line - 1;
 			},
-			text: () => parts.join("\n") + "\n",
+			write: (path: string) => pieces(path, parts, "", "\n", ""),
 		};
+	};
+	// Written piece by piece: joined first, the whole would be held twice more, as text and as the bytes of it.
+	const pieces = (path: string, parts: Iterable<string>, head: string, after: string, tail: string) => {
+		const fd = openSync(path, "w");
+		writeFileSync(fd, head);
+		for (const p of parts) writeFileSync(fd, p + after);
+		writeFileSync(fd, tail);
+		closeSync(fd);
 	};
 	const section = (m: Module, at: number) => {
 		if (m.mappings) sections.push([at, count(m.code), m.skip, m.source, m.mappings]);
@@ -515,9 +523,13 @@ export const translate = async (
 	}
 	load[1] = `(globalThis.__testoiseMoved ??= new Map()).set("rest.cjs", ${total});`;
 	main.add(list(above));
-	writeFileSync(out + "/main.js", main.text());
-	writeFileSync(restPath, rest.text());
-	writeFileSync(out + "/main.map", JSON.stringify({ sections: sections.sort((a, b) => a[0] - b[0]) }));
+	main.write(out + "/main.js");
+	rest.write(restPath);
+	sections.sort((a, b) => a[0] - b[0]);
+	const map = (function* () {
+		for (const [i, x] of sections.entries()) yield (i ? "," : "") + JSON.stringify(x);
+	})();
+	pieces(out + "/main.map", map, '{"sections":[', "", "]}");
 	if (process.env.TESTOISE_VERBOSE)
 		process.stderr.write(
 			`translated ${modules.length} modules; ${core.size} (${(bytes / 1e6).toFixed(1)} MB) of them compiled ahead, ${waits.size} that await at their top\n`,
