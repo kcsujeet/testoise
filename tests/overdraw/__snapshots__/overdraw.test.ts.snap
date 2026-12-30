@@ -1,0 +1,91 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`overdraw in jest flags the tests that need only the price, and no other: report 1`] = `
+"Overdraw: 68% of what the tests drew was in components they never looked at.
+(1,407 of 2,075 elements, in 1 test file)
+
+Test files with the most overdraw:
+    1,407   68%  BigForm.screen.tsx  (11 tests)
+                 looked only inside: <Price> in 6 tests
+
+Tests that need only one component of what they draw:
+  BigForm.screen.tsx:10  BigForm needs the price only
+    Drew 207 elements, but looked only inside <Price> (3).
+    Price.tsx
+  BigForm.screen.tsx:18  BigForm needs the price only, found through what render returns
+    Drew 207 elements, but looked only inside <Price> (3).
+    Price.tsx
+  BigForm.screen.tsx:78  BigForm drawn in a hook needs the price only
+    Drew 207 elements, but looked only inside <Price> (3).
+    Price.tsx
+
+How to fix a test:
+1. Render only the component named above, with the props it needs.
+2. Required: keep at least one test on the whole screen for each part you take out of it. A test of the part alone cannot
+   fail when the screen leaves the part out, or passes it the wrong value.
+3. Leave the test in the file it is in. A new test file has a cost of its own, which can be more than the test saves, so
+   move it only for another reason.
+Leave a test as it is if it checks something the parent does, such as passing a value down. To say so, put a comment above it:
+  // overdraw-ok: checks that the form passes the saved price down
+"
+`;
+
+exports[`overdraw in vitest flags the tests that need only the price, and no other: report 1`] = `
+"Overdraw: 68% of what the tests drew was in components they never looked at.
+(1,407 of 2,075 elements, in 1 test file)
+
+Test files with the most overdraw:
+    1,407   68%  BigForm.screen.tsx  (11 tests)
+                 looked only inside: <Price> in 6 tests
+
+Tests that need only one component of what they draw:
+  BigForm.screen.tsx:10  BigForm needs the price only
+    Drew 207 elements, but looked only inside <Price> (3).
+    Price.tsx
+  BigForm.screen.tsx:18  BigForm needs the price only, found through what render returns
+    Drew 207 elements, but looked only inside <Price> (3).
+    Price.tsx
+  BigForm.screen.tsx:78  BigForm drawn in a hook needs the price only
+    Drew 207 elements, but looked only inside <Price> (3).
+    Price.tsx
+
+How to fix a test:
+1. Render only the component named above, with the props it needs.
+2. Required: keep at least one test on the whole screen for each part you take out of it. A test of the part alone cannot
+   fail when the screen leaves the part out, or passes it the wrong value.
+3. Leave the test in the file it is in. A new test file has a cost of its own, which can be more than the test saves, so
+   move it only for another reason.
+Leave a test as it is if it checks something the parent does, such as passing a value down. To say so, put a comment above it:
+  // overdraw-ok: checks that the form passes the saved price down
+"
+`;
+
+exports[`overdraw in bun flags the tests that need only the price, and no other: report 1`] = `
+"Overdraw: 68% of what the tests drew was in components they never looked at.
+(1,407 of 2,075 elements, in 1 test file)
+
+Test files with the most overdraw:
+    1,407   68%  BigForm.screen.tsx  (11 tests)
+                 looked only inside: <Price> in 6 tests
+
+Tests that need only one component of what they draw:
+  BigForm.screen.tsx:10  BigForm needs the price only
+    Drew 207 elements, but looked only inside <Price> (3).
+    Price.tsx
+  BigForm.screen.tsx:18  BigForm needs the price only, found through what render returns
+    Drew 207 elements, but looked only inside <Price> (3).
+    Price.tsx
+  BigForm.screen.tsx:78  BigForm drawn in a hook needs the price only
+    Drew 207 elements, but looked only inside <Price> (3).
+    Price.tsx
+
+How to fix a test:
+1. Render only the component named above, with the props it needs.
+2. Required: keep at least one test on the whole screen for each part you take out of it. A test of the part alone cannot
+   fail when the screen leaves the part out, or passes it the wrong value.
+3. Leave the test in the file it is in. A new test file has a cost of its own, which can be more than the test saves, so
+   move it only for another reason.
+Leave a test as it is if it checks something the parent does, such as passing a value down. To say so, put a comment above it:
+  // overdraw-ok: checks that the form passes the saved price down
+"
+`;

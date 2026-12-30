@@ -11,6 +11,7 @@ All notable changes to this project will be documented in this file.
 - Lazy variables have a path of their own: `@ilamy/testoise/<runner>/lazy-vars`. The old paths (`@ilamy/testoise/<runner>`) still work.
 - `TestEnvironment` from `@ilamy/testoise/jest/dom`, for a Jest environment of your own that builds on testoise.
 - `@ilamy/testoise/lint`: ESLint and Oxlint rules that find slow tests. They work without the rest of testoise.
+- `overdraw`: a command and a setup file (`@ilamy/testoise/overdraw`) that find React tests which draw much more than they look at. They work without the rest of testoise, in Jest, Vitest and Bun.
 
 ### Changed
 - In Jest, a package that a test file gives a setting (`notifyManager.setScheduler(...)`) is loaded again for the next file.

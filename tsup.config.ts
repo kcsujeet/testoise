@@ -2,20 +2,29 @@ import { defineConfig } from "tsup";
 
 export default defineConfig([
 	{
-		entry: [
-			"src/bun.ts",
-			"src/vitest.ts",
-			"src/jest.ts",
-			"src/node.ts",
-			"src/core.ts",
-			"src/vitest/plugin.ts",
-			"src/lint/index.ts",
-		],
+		entry: {
+			bun: "src/bun.ts",
+			vitest: "src/vitest.ts",
+			jest: "src/jest.ts",
+			node: "src/node.ts",
+			core: "src/core.ts",
+			"vitest/plugin": "src/vitest/plugin.ts",
+			"lint/index": "src/lint/index.ts",
+			"overdraw/setup": "src/overdraw/setup.ts",
+			"overdraw/cli": "src/overdraw/cli.ts",
+		},
 		format: ["esm"],
 		dts: true,
 		splitting: true,
 		removeNodeProtocol: false, // "node:test" has no name without it
-		external: ["bun:test", "vitest", "jest", "@jest/globals"],
+		external: [
+			"bun:test",
+			"vitest",
+			"jest",
+			"@jest/globals",
+			"react",
+			"@testing-library/react",
+		],
 		outDir: "dist",
 	},
 	// The page: one plain script, run inside each test worker's page.
@@ -91,5 +100,13 @@ export default defineConfig([
 		external: ["./environment.cjs"],
 		outDir: "dist/jest",
 		outExtension: () => ({ js: ".cjs" }),
+	},
+	// Jest loads overdraw's setup file with `require`.
+	{
+		entry: { "overdraw/setup-cjs": "src/overdraw/setup-cjs.ts" },
+		format: ["cjs"],
+		target: "node20",
+		external: ["react", "@testing-library/react"],
+		outDir: "dist",
 	},
 ]);

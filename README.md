@@ -373,6 +373,30 @@ They need ESLint 9 or later, or Oxlint. See [the rules](https://github.com/kcsuj
 
 ---
 
+## Find Tests That Draw Too Much
+
+A test that renders a whole form to check one field pays for the whole form. `overdraw` runs your React tests as they are, and tells you which ones could render a single component instead. It works on its own, with Jest, Vitest and `bun test`.
+
+```js
+// jest.config.js: make it the first setup file
+setupFilesAfterEnv: ["@ilamy/testoise/overdraw", "./your-setup.js"]
+```
+
+```sh
+npx overdraw npm test
+```
+
+```
+src/CheckoutForm.test.tsx:41  CheckoutForm hides the card number
+  Drew 300 elements, but looked only inside <CardFields> (24).
+```
+
+When you change a test to render one component, keeping a test on the whole screen is a required step: without it nothing checks that the screen still uses the component correctly. Keep the smaller test in the same file unless there is a reason to move it.
+
+See [the guide](https://github.com/kcsujeet/testoise/blob/main/docs/overdraw.md) for the other runners, how to fix a test, and how to keep CI from letting new ones in.
+
+---
+
 ## Support
 
 | | Jest | Vitest | Bun | Node.js |
