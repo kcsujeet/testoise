@@ -74,7 +74,7 @@ export const wrap = (
 	} else Object.defineProperty(module.exports, "__esModule", { value: true });
 	const out = module.exports;
 	// (An importer's copy of the names, translate.ts, takes what is written into one back here.)
-	Object.defineProperty(out, Symbol.for("testoise.writes"), { value: true });
+	if (process.env.TESTOISE_JEST) Object.defineProperty(out, Symbol.for("testoise.writes"), { value: true });
 	const e: Entry = {
 		load,
 		over: {},
@@ -224,10 +224,10 @@ const takeAgain = () => takers.forEach((take) => take());
 	name: string,
 	access?: "get" | "set",
 ) => {
-	// (As `bun test` does: a module's names have no setter. A getter they have under Jest, and a test may count on it.)
-	if (access === "set")
+	// (As `bun test` does: a module's names are no accessors. Under Jest they have a getter, and a test may count on it.)
+	if (access === "set" || (access && !process.env.TESTOISE_JEST))
 		throw new TypeError(
-			`Cannot spy on the setter of the \`${name}\` export because the exports of a module namespace object are not accessors`,
+			`Cannot spy on the ${access}ter of the \`${name}\` export because the exports of a module namespace object are not accessors`,
 		);
 	const e = known.get(path)!;
 	if (access) return spyGetter(e, name);

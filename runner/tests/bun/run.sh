@@ -27,6 +27,7 @@ status=$?
 bash "$H/calledoff.sh" "$H/../../bun" || status=1
 bash "$H/notests.sh" "$H/../../bun" || status=1
 bash "$H/fixes.sh" "$H/../../bun" || status=1
+bash "$H/jest.sh" "$H/../../bun" || status=1
 bash "$H/hang.sh" "$H/../../bun" || status=1
 bash "$H/configs.sh" "$H/../../bun" || status=1
 bash "$H/page.sh" "$H/../../bun" || status=1
