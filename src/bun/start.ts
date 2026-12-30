@@ -124,10 +124,10 @@ export const startTestoiseDom = (options: PageOptions = {}) => {
 	// `setSystemTime`: the date is the test's then, and does not jump along.
 	const { now } = Date,
 		real = performance.now.bind(performance);
-	Object.defineProperty(g, "__timeSet", {
-		configurable: true,
-		get: () => Math.abs(now() - began - real()) > 1000,
-	});
+	g.__timeSet = (t = real()) => Math.abs(now() - began - t) > 1000;
+	// React measures every component for a browser's profiler wherever there is `console.timeStamp`, with what changed in
+	// its props: a good part of a render, for a profiler that is not there. The console Jest gives a test has none.
+	Reflect.deleteProperty(console, "timeStamp");
 	if (options.speedEdits)
 		Bun.plugin({
 			name: "testoise",
