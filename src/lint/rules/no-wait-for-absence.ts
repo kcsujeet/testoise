@@ -4,6 +4,7 @@ import {
 	calleePath,
 	clockTracker,
 	isFunction,
+	isSkipped,
 	type Node,
 	waitTimeout,
 } from "../ast.js";
@@ -65,7 +66,7 @@ const rule: Rule.RuleModule = {
 					context.sourceCode,
 					unwrap(object.arguments[0]),
 				);
-				if (timeout !== undefined && timeout >= minimum) {
+				if (timeout !== undefined && timeout >= minimum && !isSkipped(object)) {
 					waits.push(object);
 				}
 			},

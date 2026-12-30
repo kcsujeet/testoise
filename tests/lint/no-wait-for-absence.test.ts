@@ -13,6 +13,15 @@ tester.run("no-wait-for-absence", rule, {
 		inTest("await expect(load()).rejects.toThrow();"),
 		inTest("await expect(repository.findById(1)).rejects.toThrow();"),
 		inTest("await expect(repo.findByEmail('a')).rejects.toThrow();"),
+		inTest(
+			"await expect(books.findByTitle('Dune')).rejects.toThrow();",
+			"import { books } from './books';",
+		),
+		inTest(
+			"await expect(books.findByTitle('Dune')).rejects.toThrow();",
+			"const books = new Books();",
+		),
+		"it.skip('a', async () => { await expect(screen.findByText('a')).rejects.toThrow(); });",
 		// Passes at the first look, so it costs nothing.
 		inTest("await waitFor(() => expect(screen.queryByText('a')).toBeNull());"),
 		inTest(

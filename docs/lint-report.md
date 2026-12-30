@@ -28,13 +28,15 @@ I ran the rules over 9,019 test files from grafana, sentry, mantine, material-ui
 
 | Rule | Hits | Wrong in the first sample | Wrong in the fresh sample |
 | --- | --- | --- | --- |
-| `no-real-sleep` | 117 | 0 of 40 | 0 of 40 |
+| `no-real-sleep` | 198 | 0 of 40 | 0 of 40 |
 | `no-wait-for-absence` | 2 | 0 of 2 | Too few to say |
 | `no-repeated-render` | 175 groups, 632 tests | 0 of 20 | 0 of 40 |
 | Raised timeout (dropped) | 115 | 43 of 66, by timing them | |
 
 - **"Wrong" means the message is untrue.** It does not mean the fix is easy. Three of the first 40 sleeps wait for a real child process, which a fake clock cannot speed up. Two hits in hand-written polling loops led to a change: the rule now skips those.
-- **The 117 sleeps add up to 46 seconds**, and react-admin has 26 of them.
+- **The 198 sleeps add up to 53 seconds**, and react-admin has 26 of them.
+- **81 of the 198 came later**, when the rule learned to follow helpers. They are calls to six helpers, such as `const settle = () => act(() => sleep(100))`. I read each helper, and all six really wait.
+- **I also planted 53 cases with known answers for `no-real-sleep`.** It finds 23 of 32 sleeps and wrongly reports none of the 21 good tests. Before that it reported six of them, such as calls to a mocked `sleep`. The kinds it misses are listed under Limits.
 - **For repeated renders I read up to three tests of each group.**
 - **Raised timeouts were timed, not read.** I logged every wait in the 18 react-admin files with hits. Of 66 waits with a raised timeout, 23 took over a second. The other 43 finished sooner, so the rule would be wrong about two times in three.
 - Oxlint 1.100 gives the same number of hits as ESLint 10 on react-admin, mantine and sentry.
@@ -84,6 +86,8 @@ Only a hint is possible, because a test may need the whole screen. I tried the w
 ## Limits
 
 - A sleep inside a helper from another file is seen only if it is called `sleep`, `delay` or `wait`, or is named in the options.
+- These sleeps are not seen: `setInterval`, `Promise.withResolvers`, `promisify(setTimeout)`, a `done` callback run by a timer, and a promise that is kept in a variable and awaited later.
+- A wait for something absent is seen only with `.rejects`. In a `try` or a `.catch()`, the file does not show whether the thing ever appears.
 - A fake clock switched on in the test runner's config is not seen, so sleeps there are reported wrongly.
 - Sleeps inside mocks are skipped, because the file does not show whether the test waits for them.
-- `no-repeated-render` knows functions called `render…` and local helpers that call one. It does not know `mount`.
+- `no-repeated-render` knows functions called `render…` and local helpers that call one. It does not know `mount`. It can group tests wrongly when a helper gives different data each time, or a mock is set up with `mockReturnValueOnce` outside the tests.

@@ -56,6 +56,28 @@ tester.run("no-real-sleep", rule, {
 			"beforeEach(setupFakeTimers); beforeEach(() => { setupFakeTimers(); });",
 		),
 		"describe('a', () => { beforeEach(() => { jest.useFakeTimers(); }); describe('b', () => { it('c', async () => { await sleep(500); }); }); });",
+		// A mocked helper returns at once.
+		inTest(
+			"await sleep(500);",
+			"import { sleep } from './utils'; jest.mock('./utils');",
+		),
+		inTest(
+			"await sleep(500);",
+			"import { sleep } from './utils'; vi.mock('./utils', () => ({ sleep: vi.fn() }));",
+		),
+		inTest(
+			"jest.spyOn(window, 'setTimeout').mockImplementation((fn) => fn()); await new Promise((r) => setTimeout(r, 500));",
+		),
+		inTest("while (!ready) { await sleep(50); }"),
+		inTest("while (rows.length < 3) { await sleep(50); }"),
+		"it.skip('a', async () => { await sleep(500); });",
+		"describe.skip('a', () => { it('b', async () => { await sleep(500); }); });",
+		inTest("await flush();", "const flush = () => act(() => sleep(0));"),
+		inTest(
+			"await until(ready);",
+			"const until = async (f) => { while (!f()) { await sleep(50); } };",
+		),
+		inTest("await a();", "const a = () => b(); const b = () => a();"),
 	],
 	invalid: [
 		sleeps(
@@ -150,6 +172,53 @@ tester.run("no-real-sleep", rule, {
 		sleeps(
 			inTest("for (let i = 0; i < 3; i++) { click(); await sleep(50); }"),
 			50,
+		),
+		sleeps(inTest("let i = 0; while (i < 3) { i++; await sleep(50); }"), 50),
+		sleeps(inTest("await Promise.all([load(), sleep(500)]);"), 500),
+		sleeps(inTest("await sleep(1000 / 2);"), 500),
+		sleeps(inTest("await sleep(500 as number);"), 500),
+		sleeps(
+			inTest(
+				"await settle();",
+				"const settle = () => act(() => new Promise((r) => setTimeout(r, 500)));",
+			),
+			500,
+		),
+		sleeps(
+			inTest(
+				"await settle();",
+				"const settle = async () => { await act(async () => { await sleep(500); }); await flush(); };",
+			),
+			500,
+		),
+		sleeps(
+			inTest(
+				"await settle('why', 500);",
+				"const pause = (ms) => new Promise((r) => setTimeout(r, ms)); const settle = (why, time) => pause(time);",
+			),
+			500,
+		),
+		sleeps(
+			inTest("await utils.sleep(500);", "import * as utils from './utils';"),
+			500,
+		),
+		sleeps(
+			inTest(
+				"await timers.setTimeout(500);",
+				"import timers from 'node:timers/promises';",
+			),
+			500,
+		),
+		sleeps(
+			inTest("await sleep(500);", "vi.useFakeTimers({ toFake: ['Date'] });"),
+			500,
+		),
+		sleeps(
+			inTest(
+				"await sleep(500);",
+				"jest.useFakeTimers({ doNotFake: ['setTimeout'] });",
+			),
+			500,
 		),
 		// Real again, or fake somewhere else.
 		sleeps(

@@ -68,7 +68,7 @@ await act(() => jest.advanceTimersByTimeAsync(500));
 expect(save).toHaveBeenCalled();
 ```
 
-It also sees `sleep(500)`, `setTimeout` from `timers/promises`, `Bun.sleep(500)` and helpers defined in the same file. It stays quiet when the clock is fake, when the length is not known, inside mocks, and in loops that poll.
+It also sees `sleep(500)`, `setTimeout` from `timers/promises`, `Bun.sleep(500)` and helpers defined in the same file, also when they wrap the sleep in `act`. It stays quiet when the clock is fake, when the helper is mocked, in skipped tests, when the length is not known, inside mocks, and in loops that poll.
 
 Options: `minimum` (default `50`) is the shortest sleep to report, in ms. `helpers` (default `["sleep", "delay", "wait"]`) names imported sleep functions.
 

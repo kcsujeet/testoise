@@ -70,6 +70,19 @@ export function blockKind(call: Maybe<Node>): Block | undefined {
 	return playwrightBlock ?? BLOCKS.get(root);
 }
 
+/** True inside `it.skip` or `describe.skip`, which never run. */
+export function isSkipped(node: Node) {
+	for (let at = parentOf(node); at; at = parentOf(at)) {
+		if (
+			blockKind(at) &&
+			calleePath((at as ESTree.CallExpression).callee).includes("skip")
+		) {
+			return true;
+		}
+	}
+	return false;
+}
+
 /** The call a function is passed to, such as `it("works", fn)`. */
 function callTaking(node: Node) {
 	const parent = parentOf(node);
@@ -123,6 +136,13 @@ export function numberValue(
 	if (node?.type === "Literal" && typeof node.value === "number") {
 		return node.value;
 	}
+	// (Type casts are not in the shared node types.)
+	if (/^TS(As|Satisfies|NonNull)Expression$/.test(node?.type ?? "")) {
+		return numberValue(
+			sourceCode,
+			(node as unknown as { expression: Node }).expression,
+		);
+	}
 	if (node?.type === "BinaryExpression") {
 		const left = numberValue(sourceCode, node.left);
 		const right = numberValue(sourceCode, node.right);
@@ -133,6 +153,7 @@ export function numberValue(
 			"+": left + right,
 			"-": left - right,
 			"*": left * right,
+			"/": left / right,
 		};
 		return results[node.operator];
 	}
@@ -175,6 +196,21 @@ export function waitTimeout(
 	const path = calleePath(call.callee);
 	const name = path.at(-1) ?? "";
 	const isFind = isQuery(name) && name.startsWith("find") && path[0] !== "cy";
+	if (isFind && path.length === 2 && call.callee.type === "MemberExpression") {
+		// `bookRepository.findByTitle()` is not about a screen.
+		const { object } = call.callee;
+		const [definition] =
+			(object.type === "Identifier" &&
+				findVariable(sourceCode, object)?.defs) ||
+			[];
+		if (
+			(definition?.type === "ImportBinding" && path[0] !== "screen") ||
+			(definition?.type === "Variable" &&
+				definition.node.init?.type === "NewExpression")
+		) {
+			return undefined;
+		}
+	}
 	const isWaitFor =
 		(name === "waitFor" || name === "waitForElementToBeRemoved") &&
 		(path.length === 1 || path[0] === "vi" || path[0] === "vitest");
@@ -215,6 +251,40 @@ const EVERYWHERE: [number, number] = [0, Number.POSITIVE_INFINITY];
 
 const FAKES_CLOCK = /(fake_?(timers?|clock)|timers\.enable|clock\.install)$/i;
 
+/** `useFakeTimers({ toFake: ["Date"] })` and `{ doNotFake: ["setTimeout"] }` leave setTimeout real. */
+function leavesTimeoutReal(call: ESTree.CallExpression) {
+	const [options] = call.arguments;
+	return (
+		options?.type === "ObjectExpression" &&
+		options.properties.some((property) => {
+			if (
+				property.type !== "Property" ||
+				property.value.type !== "ArrayExpression"
+			) {
+				return false;
+			}
+			const named = property.value.elements.some(
+				(each) => each?.type === "Literal" && each.value === "setTimeout",
+			);
+			const key = nameOf(property.key);
+			return (key === "toFake" && !named) || (key === "doNotFake" && named);
+		})
+	);
+}
+
+/** `jest.spyOn(window, "setTimeout").mockImplementation(...)` */
+function replacesTimeout({ callee }: ESTree.CallExpression) {
+	return (
+		callee.type === "MemberExpression" &&
+		/^mockImplementation(Once)?$/.test(nameOf(callee.property) ?? "") &&
+		callee.object.type === "CallExpression" &&
+		calleePath(callee.object.callee).at(-1) === "spyOn" &&
+		callee.object.arguments.some(
+			(each) => each.type === "Literal" && each.value === "setTimeout",
+		)
+	);
+}
+
 /** The callback of the closest describe, test or hook around a node. */
 function closestBlock(node: Node): Node | undefined {
 	let current = parentOf(node);
@@ -232,7 +302,10 @@ export function clockTracker() {
 		visit(call: ESTree.CallExpression) {
 			const path = calleePath(call.callee).join(".");
 			const real = /useRealTimers$/i.test(path);
-			if (!real && !FAKES_CLOCK.test(path)) {
+			const fake = FAKES_CLOCK.test(path)
+				? !leavesTimeoutReal(call)
+				: replacesTimeout(call);
+			if (!real && !fake) {
 				return;
 			}
 			const block = closestBlock(call);

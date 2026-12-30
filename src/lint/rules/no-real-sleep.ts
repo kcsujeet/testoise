@@ -8,6 +8,7 @@ import {
 	findVariable,
 	isBlockCallback,
 	isFunction,
+	isSkipped,
 	localFunction,
 	type Node,
 	nameOf,
@@ -20,21 +21,20 @@ type Options = { minimum?: number; helpers?: string[] };
 
 const HELPERS = ["sleep", "delay", "wait"];
 
-/** The only statement of a function, or the expression an arrow returns. */
-function onlyExpression(fn: FunctionNode): Node | undefined {
-	if (fn.body.type !== "BlockStatement") {
-		return fn.body;
-	}
-	const [statement] = fn.body.body;
-	if (fn.body.body.length !== 1) {
-		return undefined;
-	}
-	if (statement?.type === "ReturnStatement") {
-		return statement.argument ?? undefined;
-	}
-	return statement?.type === "ExpressionStatement"
-		? statement.expression
-		: undefined;
+/** What a function returns, runs or waits for, one step after the other. Not what is in its loops and conditions. */
+function stepsOf(fn: FunctionNode): Node[] {
+	const steps =
+		fn.body.type === "BlockStatement"
+			? fn.body.body.map((statement) => {
+					if (statement.type === "ReturnStatement") {
+						return statement.argument;
+					}
+					return statement.type === "ExpressionStatement"
+						? statement.expression
+						: statement;
+				})
+			: [fn.body];
+	return steps.filter((step) => step !== null && step !== undefined);
 }
 
 /** The delay in `new Promise((resolve) => setTimeout(resolve, delay))`. */
@@ -50,8 +50,8 @@ function sleepDelay(
 		return undefined;
 	}
 	const resolve = nameOf(executor.params[0]);
-	const timer = onlyExpression(executor);
-	if (!resolve || timer?.type !== "CallExpression") {
+	const [timer, ...more] = stepsOf(executor);
+	if (more.length > 0 || !resolve || timer?.type !== "CallExpression") {
 		return undefined;
 	}
 	const path = calleePath(timer.callee);
@@ -89,7 +89,22 @@ function polls(sourceCode: SourceCode, node: Node) {
 		part
 			? [...walk(sourceCode, part)].some((child) => types.includes(child.type))
 			: false;
+	/** `while (!ready)`: something outside the loop ends it. `while (i < 3)` with an `i++` only counts. */
+	const waitsForChange = () => {
+		const names =
+			loop.type === "ForStatement" || !loop.test ? [] : namesIn(loop.test);
+		const changed = [...walk(sourceCode, loop)].flatMap((child) => {
+			if (child.type === "UpdateExpression") {
+				return namesIn(child.argument);
+			}
+			return child.type === "AssignmentExpression" ? namesIn(child.left) : [];
+		});
+		return names.length > 0 && !names.some((name) => changed.includes(name));
+	};
+	const namesIn = (part: Node) =>
+		[...walk(sourceCode, part)].flatMap((child) => nameOf(child) ?? []);
 	return (
+		waitsForChange() ||
 		asks(loop.test, ["CallExpression"]) ||
 		asks(loop.body, ["BreakStatement", "ReturnStatement"])
 	);
@@ -120,7 +135,11 @@ function holdsUpTest(node: Node) {
 			}
 			awaited = false;
 			parent = call;
-		} else if (!awaited && !isThen(current, parent)) {
+		} else if (
+			!awaited &&
+			!isThen(current, parent) &&
+			!isPartOfAll(current, parent)
+		) {
 			return false;
 		}
 		current = parent;
@@ -129,14 +148,19 @@ function holdsUpTest(node: Node) {
 	return false;
 }
 
+/** `Promise.all([load(), sleep(500)])` takes as long as its slowest part. */
+const isPartOfAll = (node: Node, parent: Node) =>
+	(parent.type === "ArrayExpression" &&
+		(parent.elements as Node[]).includes(node)) ||
+	(parent.type === "CallExpression" &&
+		node.type === "ArrayExpression" &&
+		/^Promise\.all(Settled)?$/.test(calleePath(parent.callee).join(".")));
+
 const isThen = (node: Node, parent: Node) =>
 	(parent.type === "MemberExpression" &&
 		parent.object === node &&
 		/^(then|catch|finally)$/.test(nameOf(parent.property) ?? "")) ||
 	(parent.type === "CallExpression" && parent.callee === node);
-
-const unwrapAwait = (node: Node | undefined) =>
-	node?.type === "AwaitExpression" ? node.argument : node;
 
 const rule: Rule.RuleModule = {
 	meta: {
@@ -165,40 +189,86 @@ const rule: Rule.RuleModule = {
 		const clock = clockTracker();
 		const sleeps: { node: Node; ms: number }[] = [];
 
-		function helperDelay(call: ESTree.CallExpression) {
-			const [argument] = call.arguments;
-			if (calleePath(call.callee).join(".") === "Bun.sleep") {
-				return numberValue(sourceCode, argument);
+		const mocked = new Set<unknown>();
+		const inside = new Set<FunctionNode>();
+
+		/** How long a step of a helper sleeps. `known` holds what the helper was called with. */
+		function delayOf(
+			step: Node,
+			known: Map<string, number>,
+		): number | undefined {
+			const node = step.type === "AwaitExpression" ? step.argument : step;
+			const readNumber = (value: Node | undefined) =>
+				known.get(nameOf(value) ?? "") ?? numberValue(sourceCode, value);
+			if (node.type !== "CallExpression") {
+				return readNumber(sleepDelay(sourceCode, node));
 			}
-			if (call.callee.type !== "Identifier") {
+			const [callback] = node.arguments;
+			return calleePath(node.callee).at(-1) === "act" && isFunction(callback)
+				? firstDelay(callback, known)
+				: helperDelay(node, readNumber);
+		}
+
+		const firstDelay = (fn: FunctionNode, known: Map<string, number>) =>
+			stepsOf(fn)
+				.map((step) => delayOf(step, known))
+				.find((ms) => ms !== undefined);
+
+		function helperDelay(
+			call: ESTree.CallExpression,
+			readNumber = (value: Node | undefined) => numberValue(sourceCode, value),
+		): number | undefined {
+			const [argument] = call.arguments;
+			const path = calleePath(call.callee);
+			const name = path.at(-1) ?? "";
+			if (path.join(".") === "Bun.sleep") {
+				return readNumber(argument);
+			}
+			const root =
+				call.callee.type === "MemberExpression" && path.length === 2
+					? call.callee.object
+					: call.callee;
+			if (root.type !== "Identifier") {
 				return undefined;
 			}
-			const fn = localFunction(sourceCode, call.callee);
+			const isMember = root !== call.callee;
+			const fn = isMember ? undefined : localFunction(sourceCode, root);
 			if (fn) {
-				const delay = sleepDelay(sourceCode, unwrapAwait(onlyExpression(fn)));
-				const [parameter] = fn.params;
-				const hasDefault = parameter?.type === "AssignmentPattern";
-				const name = nameOf(hasDefault ? parameter.left : parameter);
-				if (name && nameOf(delay) === name) {
-					const fallback = hasDefault ? parameter.right : undefined;
-					return numberValue(sourceCode, argument ?? fallback);
+				if (inside.has(fn)) {
+					return undefined;
 				}
-				return numberValue(sourceCode, delay);
+				const known = new Map<string, number>();
+				for (const [i, parameter] of fn.params.entries()) {
+					const hasDefault = parameter.type === "AssignmentPattern";
+					const value = readNumber(
+						call.arguments[i] ?? (hasDefault ? parameter.right : undefined),
+					);
+					const key = nameOf(hasDefault ? parameter.left : parameter);
+					if (key && value !== undefined) {
+						known.set(key, value);
+					}
+				}
+				inside.add(fn);
+				const ms = firstDelay(fn, known);
+				inside.delete(fn);
+				return ms;
 			}
-			const definition = findVariable(sourceCode, call.callee)?.defs[0];
+			const definition = findVariable(sourceCode, root)?.defs[0];
+			const imported =
+				definition?.type === "ImportBinding" ? definition : undefined;
+			const source = imported?.parent.source.value;
+			if (mocked.has(source) || (isMember && !imported)) {
+				return undefined;
+			}
+			const original =
+				imported?.node.type === "ImportSpecifier"
+					? nameOf(imported.node.imported)
+					: undefined;
 			const isTimersPromise =
-				definition?.type === "ImportBinding" &&
-				/^(node:)?timers\/promises$/.test(
-					String(definition.parent.source.value),
-				) &&
-				definition.node.type === "ImportSpecifier" &&
-				nameOf(definition.node.imported) === "setTimeout";
-			const isHelper =
-				helpers.includes(call.callee.name) &&
-				(!definition || definition.type === "ImportBinding");
-			return isTimersPromise || isHelper
-				? numberValue(sourceCode, argument)
-				: undefined;
+				/^(node:)?timers\/promises$/.test(String(source)) &&
+				(isMember ? name : original) === "setTimeout";
+			const isHelper = helpers.includes(name) && (!definition || imported);
+			return isTimersPromise || isHelper ? readNumber(argument) : undefined;
 		}
 
 		function check(node: Node, ms: number | undefined) {
@@ -207,6 +277,7 @@ const rule: Rule.RuleModule = {
 				ms >= minimum &&
 				ms > 0 &&
 				holdsUpTest(node) &&
+				!isSkipped(node) &&
 				!polls(sourceCode, node)
 			) {
 				sleeps.push({ node, ms });
@@ -214,6 +285,19 @@ const rule: Rule.RuleModule = {
 		}
 
 		return {
+			Program(program) {
+				for (const node of walk(sourceCode, program)) {
+					if (
+						node.type === "CallExpression" &&
+						/^((jest|vi|vitest)\.(do)?mock|mock\.module)$/i.test(
+							calleePath(node.callee).join("."),
+						) &&
+						node.arguments[0]?.type === "Literal"
+					) {
+						mocked.add(node.arguments[0].value);
+					}
+				}
+			},
 			NewExpression(node) {
 				check(node, numberValue(sourceCode, sleepDelay(sourceCode, node)));
 			},
