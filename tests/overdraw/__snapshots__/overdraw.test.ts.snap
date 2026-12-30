@@ -1,0 +1,79 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`overdraw in jest flags the tests that need only the price, and no other: report 1`] = `
+"Overdraw: 85% of what the tests drew was in components they never looked at.
+(1,407 of 1,661 elements, in 1 test file)
+
+Test files with the most overdraw:
+    1,407   85%  BigForm.screen.tsx  (9 tests)
+                 looked only inside: <Price> in 6 tests
+
+Tests that need only one component of what they draw:
+  BigForm.screen.tsx:10  BigForm needs the price only
+    Drew 207 elements, but looked only inside <Price> (3).
+    Price.tsx
+  BigForm.screen.tsx:18  BigForm needs the price only, found through what render returns
+    Drew 207 elements, but looked only inside <Price> (3).
+    Price.tsx
+  BigForm.screen.tsx:67  BigForm drawn in a hook needs the price only
+    Drew 207 elements, but looked only inside <Price> (3).
+    Price.tsx
+
+How to fix a test: move it beside the component named above, and render only that component, with the props it needs.
+Keep a test or two on the whole screen, to show that the parts work together.
+Leave a test where it is if it checks something the parent does, such as passing a value down. To say so, put a comment above it:
+  // overdraw-ok: checks that the form passes the saved price down
+"
+`;
+
+exports[`overdraw in vitest flags the tests that need only the price, and no other: report 1`] = `
+"Overdraw: 85% of what the tests drew was in components they never looked at.
+(1,407 of 1,661 elements, in 1 test file)
+
+Test files with the most overdraw:
+    1,407   85%  BigForm.screen.tsx  (9 tests)
+                 looked only inside: <Price> in 6 tests
+
+Tests that need only one component of what they draw:
+  BigForm.screen.tsx:10  BigForm needs the price only
+    Drew 207 elements, but looked only inside <Price> (3).
+    Price.tsx
+  BigForm.screen.tsx:18  BigForm needs the price only, found through what render returns
+    Drew 207 elements, but looked only inside <Price> (3).
+    Price.tsx
+  BigForm.screen.tsx:67  BigForm drawn in a hook needs the price only
+    Drew 207 elements, but looked only inside <Price> (3).
+    Price.tsx
+
+How to fix a test: move it beside the component named above, and render only that component, with the props it needs.
+Keep a test or two on the whole screen, to show that the parts work together.
+Leave a test where it is if it checks something the parent does, such as passing a value down. To say so, put a comment above it:
+  // overdraw-ok: checks that the form passes the saved price down
+"
+`;
+
+exports[`overdraw in bun flags the tests that need only the price, and no other: report 1`] = `
+"Overdraw: 85% of what the tests drew was in components they never looked at.
+(1,407 of 1,661 elements, in 1 test file)
+
+Test files with the most overdraw:
+    1,407   85%  BigForm.screen.tsx  (9 tests)
+                 looked only inside: <Price> in 6 tests
+
+Tests that need only one component of what they draw:
+  BigForm.screen.tsx:10  BigForm needs the price only
+    Drew 207 elements, but looked only inside <Price> (3).
+    Price.tsx
+  BigForm.screen.tsx:18  BigForm needs the price only, found through what render returns
+    Drew 207 elements, but looked only inside <Price> (3).
+    Price.tsx
+  BigForm.screen.tsx:67  BigForm drawn in a hook needs the price only
+    Drew 207 elements, but looked only inside <Price> (3).
+    Price.tsx
+
+How to fix a test: move it beside the component named above, and render only that component, with the props it needs.
+Keep a test or two on the whole screen, to show that the parts work together.
+Leave a test where it is if it checks something the parent does, such as passing a value down. To say so, put a comment above it:
+  // overdraw-ok: checks that the form passes the saved price down
+"
+`;

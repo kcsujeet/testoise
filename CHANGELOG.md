@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+### Added
+- `overdraw`: a command and a setup file (`@ilamy/testoise/overdraw`) that find React tests which draw much more than they look at. They work without the rest of testoise, in Jest, Vitest and Bun.
+
 ## [0.1.0] - 2026-03-18
 ### Added
 - Improved project description in README and package.json.
