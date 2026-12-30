@@ -3,11 +3,18 @@ import { createRequire } from "module";
 
 // The text between the backticks of a file's templates, taken out: rewrites that read text must not reach into it (a lint
 // rule's test is code in templates). `back` puts it there again.
-export const maskTemplates = (code: string) => {
+// What the rewrites change. Only a file with some of it between its first backtick and its last can have it in a
+// template, and only such a file is worth a parse.
+const REWRITTEN =
+	/\bimport\s*\(|^\s*(?:import[\s{*"']|export\s)|\brequire\b|\bcreateRequire\b|\b(?:jest|vi|mock)\.(?:mock|unmock|dontMock|doMock|module|requireMock|requireActual|importActual)\b|["'](?:bun:test|@jest\/globals|vitest)["']/m;
+export const maskTemplates = (code: string, spies = false) => {
 	const taken: string[] = [];
 	const back = (s: string) =>
 		s.replace(/__testoiseText(\d+)__/g, (_, i) => taken[+i]!);
-	if (!tool || !code.includes("`")) return { code, back };
+	const tick = code.indexOf("`");
+	const inside = tick < 0 ? "" : code.slice(tick, code.lastIndexOf("`"));
+	if (!tool || !(REWRITTEN.test(inside) || (spies && inside.includes("spyOn("))))
+		return { code, back };
 	let tree: any;
 	try {
 		tree = tool.parse(code, {

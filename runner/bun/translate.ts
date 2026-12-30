@@ -404,9 +404,22 @@ export const translate = async (
 	const builtins = new Set(Object.getOwnPropertyNames(globalThis));
 	for (const n of ["undefined", "NaN", "Infinity", "eval", "arguments"]) builtins.delete(n);
 	const assigned = new Set<string>();
-	for (const m of modules)
-		for (const [, name] of m.code.matchAll(/(?<![\w$])([A-Za-z_$][\w$]*)\s*(?:\|\||&&|\?\?)?=(?![=>])/g))
-			if (builtins.has(name!)) assigned.add(name!);
+	// (Looked for from each `=` back: asked for a name first, every name of every module would be tried.)
+	const EQUALS = /=(?![=>])/g,
+		SPACE = /\s/,
+		NAME = /[\w$]/;
+	for (const { code } of modules)
+		for (EQUALS.lastIndex = 0; EQUALS.test(code); ) {
+			let end = EQUALS.lastIndex - 1;
+			const two = code.slice(end - 2, end);
+			if (two === "||" || two === "&&" || two === "??") end -= 2;
+			while (end > 0 && SPACE.test(code[end - 1]!)) end--;
+			let start = end;
+			while (start > 0 && NAME.test(code[start - 1]!)) start--;
+			if (start === end) continue;
+			const name = code.slice(start, end);
+			if (builtins.has(name)) assigned.add(name);
+		}
 	const isTest = new Set(tests);
 	const core = new Set<number>();
 	let bytes = 0;

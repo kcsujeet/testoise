@@ -30,6 +30,13 @@ export const testFiles = (cwd: string, root: string, ignore: string[] = []) => {
 		}
 	return out;
 };
+// Several passes look at the project's own files: each is read once.
+const held = new Map<string, string>();
+const source = (p: string) => {
+	let src = held.get(p);
+	if (src === undefined) held.set(p, (src = readFileSync(p, "utf8")));
+	return src;
+};
 // Files that are no test file and replace a module or spy on one (a helper a test imports, as `test-utils/motion-mock.ts`):
 // their mocks and spies are as those of a test file.
 const replacers = (cwd: string) => {
@@ -41,7 +48,11 @@ const replacers = (cwd: string) => {
 			if (e.isDirectory()) {
 				if (e.name !== "node_modules" && !e.name.startsWith(".")) dirs.push(p);
 			} else if (/\.[mc]?[jt]sx?$/.test(e.name)) {
-				const src = readFileSync(p, "utf8");
+				// (Looked for in the bytes first: most files have none of these, and need not be made into text.)
+				const bytes = readFileSync(p);
+				if (![".mock(", ".module(", ".doMock(", "spyOn("].some((w) => bytes.includes(w)))
+					continue;
+				const src = source(p);
 				if (
 					src.match(MOCKS) ||
 					(/\bimport\s+\*\s+as\s/.test(src) && /\bspyOn\(/.test(src))
@@ -315,10 +326,14 @@ const packageFolder = (fixed: string, path: string) => {
 		return null;
 	}
 };
+// (What `NAMED` can match has a bracket before a quoted path and a `+`, or before a template with a `${`: told apart far
+// faster than by it, which tries every name in the text.)
+const MAY_NAME = /\(\s*(?:["'][^"'\n]*\/[^"'\n]*["']\s*\+|`[^`$\\\n]*\/[^`$\\\n]*\$\{)/;
 const folders = (src: string, path: string) => {
-	const aliases = [...src.matchAll(/([\w$]+)\s*=\s*require\s*;/g)].map(
-		(m) => m[1]!,
-	);
+	if (!MAY_NAME.test(src)) return src;
+	const aliases = /=\s*require\s*;/.test(src)
+		? [...src.matchAll(/([\w$]+)\s*=\s*require\s*;/g)].map((m) => m[1]!)
+		: [];
 	const tables: string[] = [];
 	const out = src.replace(NAMED, (all, call: string, ...m: string[]) => {
 		const fixed = m[1] ?? m[5]!,
@@ -487,7 +502,7 @@ export const build = async (
 	};
 	const asked = new Set<string>(); // the last part of each name a mock is written with
 	for (const f of ours) {
-		const src = readFileSync(f, "utf8");
+		const src = source(f);
 		for (const m of src.matchAll(MOCKS)) {
 			let p: string;
 			try {
@@ -519,7 +534,7 @@ export const build = async (
 	}
 	const spied = new Map<string, Map<string, [string, string]>>(); // file -> name it imports a namespace under -> module, and as it is written
 	for (const f of ours) {
-		const src = readFileSync(f, "utf8");
+		const src = source(f);
 		for (const m of src.matchAll(
 			/\bimport\s+\*\s+as\s+([\w$]+)\s+from\s*(["'])([^"'\n]+)\2/g,
 		)) {
@@ -756,9 +771,9 @@ export const startTestoiseDom = (options) => start({ ...options, speedEdits: fal
 								path.startsWith(testoise + "/")
 							)
 								return;
-							let src = readFileSync(path, "utf8");
+							let src = own.has(path) ? source(path) : readFileSync(path, "utf8");
 							const was = src;
-							const masked = own.has(path) ? maskTemplates(src) : null;
+							const masked = own.has(path) ? maskTemplates(src, spied.has(path)) : null;
 							if (masked) src = masked.code;
 							if (
 								typeof o.reactCompiler === "string" &&
@@ -849,7 +864,7 @@ export const startTestoiseDom = (options) => start({ ...options, speedEdits: fal
 		entries: loaded,
 		files,
 		setups: setups.length > 1 ? setups.map(rest) : [],
-		vitest: files.filter((f) => /\bfrom\s*["']vitest["']/.test(readFileSync(f, "utf8"))),
+		vitest: files.filter((f) => /\bfrom\s*["']vitest["']/.test(source(f))),
 		run: here + "/rt/run.ts",
 		// More code compiled ahead is less to translate in each copy, and more memory for the compiler: at 24 MB it takes
 		// about 0.55 GB, and a suite of 13,000 modules runs about as fast as with all of it compiled.
