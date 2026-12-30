@@ -154,6 +154,7 @@ const setups: {
 	rerun: number;
 }[] = [];
 let reactCompiler: boolean | string | undefined;
+let speedEdits = false; // (packages run as published unless a bunfig.toml asks)
 for (const config of configs) {
 	const bunfig: any = existsSync(config)
 		? Bun.TOML.parse(readFileSync(config, "utf8"))
@@ -161,6 +162,7 @@ for (const config of configs) {
 	const test = bunfig.test ?? {};
 	conditions.push(...[bunfig.testoise?.conditions ?? []].flat());
 	reactCompiler ??= bunfig.testoise?.reactCompiler;
+	speedEdits ||= bunfig.testoise?.speedEdits === true;
 	for (const k of Object.keys(test))
 		if (!KNOWN.includes(k) && !(k === "coverage" && !test[k]))
 			await hand(`bunfig.toml test.${k} is not supported`);
@@ -318,7 +320,7 @@ const build = async (free: () => void) => {
 					compiled,
 					out,
 					{
-						edits: !process.env.DIAG_NOEDITS,
+						edits: speedEdits,
 						reactCompiler,
 						conditions,
 					},

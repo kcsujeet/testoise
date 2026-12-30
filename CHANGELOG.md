@@ -4,7 +4,7 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 ### Added
-- A test runner of its own: `testoise` runs the `bun test` tests of a project, compiled ahead of time by Bun, with a clean state for every test file. It needs Bun 1.5 on macOS (Apple chips) or Linux.
+- A test runner of its own: `testoise` runs the `bun test` tests of a project, compiled ahead of time by Bun, with a clean state for every test file. It needs Bun 1.5 on macOS (Apple chips) or Linux. Packages run as published; `speedEdits = true` under `[testoise]` in `bunfig.toml` turns on the DOM's speed edits.
 - testoise's own DOM, in place of jsdom or happy-dom. In Jest: `preset: "@ilamy/testoise/jest/dom"`, or the same path as `testEnvironment`. Options: `speedEdits` (off by default: it edits packages as they load), `keepPackages` and `realTime`.
 - The same for Vitest: the plugin `testoiseDom` from `@ilamy/testoise/vitest/dom`.
 - The same for `bun test`: `@ilamy/testoise/bun/dom` as a preload, or `startTestoiseDom` from `@ilamy/testoise/bun/dom/start`.
