@@ -125,10 +125,8 @@ globalThis.setImmediate = Object.assign(
 globalThis.clearImmediate = ((handle: any) => {
 	for (; handle; handle = handle.again) cancel(handle);
 }) as any;
-// Jest turns the loop after every test, and what waits for a turn runs in it.
-export const turnAlways = !!restoreJest;
 export const turnOnly = (done: () => void) => {
-	holding = !turnAlways;
+	holding = true;
 	real.setImmediate(() => {
 		holding = false;
 		done();
@@ -142,7 +140,8 @@ const loaded = new Set<string>();
 	spec: string,
 	load: (spec: string) => Promise<unknown>,
 ) => {
-	if (!loaded.has(spec)) await new Promise<void>((ok) => queued(ok, []));
+	// (Under Jest an `import()` is a `require` after a microtask: it takes no turn there.)
+	if (!restoreJest && !loaded.has(spec)) await new Promise<void>((ok) => queued(ok, []));
 	const module = await load(spec);
 	loaded.add(spec);
 	return module;
