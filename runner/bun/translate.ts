@@ -40,6 +40,8 @@ var __create = Object.create, __getProtoOf = Object.getPrototypeOf, __getOwnProp
 function __accessProp(key) { return this[key]; }
 var __def = Object.defineProperty, __names = Object.getOwnPropertyNames, __own = Object.prototype.hasOwnProperty;
 function __read(key) { return this[key]; }
+function __write(key, value) { this[key] = value; }
+var __writes = Symbol.for("testoise.writes");
 function __r(i) {
 	var m = __c[i];
 	if (m !== void 0) return m.exports;
@@ -56,9 +58,11 @@ var __toESM = (mod, isNodeMode) => {
 	}
 	var target = mod != null ? Object.create(Object.getPrototypeOf(mod)) : {};
 	to = isNodeMode || !mod || !mod.__esModule || !__own.call(mod, "default") ? __def(target, "default", { value: mod, enumerable: true }) : target;
-	if (object || typeof mod === "function")
+	if (object || typeof mod === "function") {
+		var writes = object && mod[__writes] === true;
 		for (let key of __names(mod))
-			if (!__own.call(to, key)) __def(to, key, { get: __read.bind(mod, key), enumerable: true });
+			if (!__own.call(to, key)) __def(to, key, { get: __read.bind(mod, key), set: writes ? __write.bind(mod, key) : void 0, enumerable: true });
+	}
 	if (object) cache.set(mod, to);
 	return to;
 };
@@ -141,6 +145,8 @@ export const translate = async (
 		run: string; // the module that runs them
 		core: number; // bytes of code compiled ahead
 		asyncWrap: (src: string) => string;
+		// Keep beside each `import()` what it named, as a function's source text shows it under Jest.
+		named?: boolean;
 	},
 ) => {
 	const resolvers: Handler[] = [],
@@ -183,6 +189,10 @@ export const translate = async (
 		}
 		return id;
 	};
+	const tt = (args: any, id: number) => ({
+		path: "tt#" + id + (o.named && args.kind === "dynamic-import" ? "#" + args.path : ""),
+		external: true,
+	});
 	// A name an import is written with: the module it leads to, or itself, to be asked of Bun when the program runs.
 	const target = async (args: any) => {
 		for (const r of resolvers) {
@@ -190,7 +200,7 @@ export const translate = async (
 			if (r.namespace && r.namespace !== args.namespace) continue;
 			const to = await r.fn(args);
 			if (to?.external) return { path: to.path ?? args.path, external: true };
-			if (to?.path) return { path: "tt#" + idOf(to.namespace || "file", to.path), external: true };
+			if (to?.path) return tt(args, idOf(to.namespace || "file", to.path));
 		}
 		if (isBuiltin(args.path) || /^(bun|node):/.test(args.path) || args.path === "bun")
 			return { path: args.path, external: true };
@@ -201,7 +211,7 @@ export const translate = async (
 					? createRequire(from).resolve(args.path)
 					: Bun.resolveSync(args.path, dirname(from));
 			return p.startsWith("/")
-				? { path: "tt#" + idOf("file", p), external: true }
+				? tt(args, idOf("file", p))
 				: { path: args.path, external: true };
 		} catch {
 			return { path: args.path, external: true };
@@ -291,12 +301,15 @@ export const translate = async (
 		// (`...require(…)` is a call of ours too: only a single dot before it makes it a member.)
 		put(/(?<![\w$]|(?<!\.\.)\.)(?:__require|require)\("tt#(\d+)"\)/g, (i) => `__r(${i})`);
 		// (Bun leaves a comment written inside `import(…)` there: its lines stay.)
-		put(/(?<![.\w$])import\(((?:\s|\/\/[^\n]*\n|\/\*[\s\S]*?\*\/)*)"tt#(\d+)"\s*\)/g, (i, before) => {
-			const lines = before.replace(/[^\n]/g, "");
-			return modules[i]!.ns === "mockable" ? `__imp(${lines}${i}, 0)` : `__imp(${lines}${i})`;
+		// (Longer than what it replaces when the name is kept: a column moves, no line does.)
+		code = code.replace(/(?<![.\w$])import\(((?:\s|\/\/[^\n]*\n|\/\*[\s\S]*?\*\/)*)"tt#(\d+)(?:#([^"\n]*))?"\s*\)/g, (found, before, id, spec) => {
+			const lines = before.replace(/[^\n]/g, ""),
+				was = spec && !spec.includes("*/") ? `/*require("${spec}")*/` : "",
+				text = `__imp(${lines}${id}${was}${modules[+id]!.ns === "mockable" ? ", 0" : ""})`;
+			return text + " ".repeat(Math.max(0, found.length - text.length));
 		});
 		if (code.includes("tt#")) throw new Error(`an import left in ${label(m)}: ${JSON.stringify(code.match(/(.{0,200}\n){0,3}.{0,60}tt#.{0,40}/)![0])}`);
-		m.deps = [...new Set([...code.matchAll(/\b__(?:r|imp)\(\s*(\d+)[,)]/g)].map((x) => +x[1]!))];
+		m.deps = [...new Set([...code.matchAll(/\b__(?:r|imp)\(\s*(\d+)[,)/]/g)].map((x) => +x[1]!))];
 		// (What is left of `import.meta` would be a syntax error outside a module, and in a string it stays as it is.)
 		if (code.includes("import.meta") && !compiles(code))
 			code = code.replace(/(?<![.\w$])import\.meta\b/g, `__meta(${JSON.stringify(m.path)})`);

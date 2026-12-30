@@ -1,16 +1,64 @@
+import { restoreJest } from "./jest";
 import { restoreSpies } from "./mocks";
 
 // What `bun:test` is inside the program: the scheduler's test, describe and hooks; expect, mock and spyOn are Bun's own.
 const B = import.meta.require(["bun", "test"].join(":"));
 (globalThis as any).__testoiseRequire = import.meta.require;
+// Jest's `.resolves` and `.rejects` answer with what `then` returns. React's `act` returns nothing from it, so under Jest
+// such an assertion is not waited for and the test goes on while the call is still under way. Bun waits, and a test
+// written in Jest then ends differently. In a project from Jest a thenable that is no promise is asked as Jest asks it.
+const asJest = (expectation: any, actual: PromiseLike<unknown>) => {
+	for (const kind of ["resolves", "rejects"]) {
+		const matchers = (not: boolean): any =>
+			new Proxy(
+				{},
+				{
+					get: (_, name: string) =>
+						name === "not"
+							? matchers(!not)
+							: (...args: unknown[]) => {
+									const check = (rejected: boolean, value: unknown) => {
+										if (rejected !== (kind === "rejects"))
+											throw new Error(
+												`Expected a promise that ${kind}, but it ${rejected ? "rejected" : "resolved"}: ${Bun.inspect(value)}`,
+											);
+										const e = B.expect(
+											rejected && name.startsWith("toThrow")
+												? () => {
+														throw value;
+													}
+												: value,
+										);
+										(not ? e.not : e)[name](...args);
+									};
+									return actual.then(
+										(v) => check(false, v),
+										(e) => check(true, e),
+									);
+								},
+				},
+			);
+		Object.defineProperty(expectation, kind, { get: () => matchers(false) });
+	}
+};
+const jestExpect = () =>
+	new Proxy(B.expect, {
+		apply: (target, self, args) => {
+			const expectation = Reflect.apply(target, self, args),
+				actual = args[0];
+			if (actual && typeof actual.then === "function" && !(actual instanceof Promise))
+				asJest(expectation, actual);
+			return expectation;
+		},
+	});
 // `bun test` runs in UTC unless TZ says otherwise, without setting the variable.
 if (!process.env.TZ)
 	import.meta.require(["bun", "jsc"].join(":")).setTimeZone("Etc/UTC");
-export const expect = B.expect,
+export const expect = process.env.TESTOISE_JEST ? jestExpect() : B.expect,
 	jest = B.jest,
 	vi = B.vi,
 	mock = B.mock,
-	spyOn = B.spyOn,
+	spyOn = restoreJest ? B.jest.spyOn : B.spyOn,
 	setSystemTime = B.setSystemTime,
 	expectTypeOf = B.expectTypeOf;
 
@@ -92,7 +140,8 @@ const loaded = new Set<string>();
 	spec: string,
 	load: (spec: string) => Promise<unknown>,
 ) => {
-	if (!loaded.has(spec)) await new Promise<void>((ok) => queued(ok, []));
+	// (Under Jest an `import()` is a `require` after a microtask: it takes no turn there.)
+	if (!restoreJest && !loaded.has(spec)) await new Promise<void>((ok) => queued(ok, []));
 	const module = await load(spec);
 	loaded.add(spec);
 	return module;
@@ -110,6 +159,7 @@ export const state = {
 	current: null as null | { name: string; counts: Map<string, number> },
 };
 state.at = state.root;
+if (restoreJest) (globalThis as any).__testoiseInTest = () => !!state.current;
 
 const title = (n: any) => (typeof n === "function" ? n.name : String(n));
 const opts = (o: any) => (typeof o === "number" ? { timeout: o } : (o ?? {}));
@@ -223,11 +273,15 @@ const make = (
 			: add(mod, name, fn, o);
 	f.each =
 		(rows: any, ...keys: any[]) =>
-		(name: any, fn: any, o?: any) =>
-			table(rows, keys).forEach((r, i) => {
-				const row = Array.isArray(r) ? r : [r];
+		(name: any, fn: any, o?: any) => {
+			const list = table(rows, keys),
+				// Jest spreads the rows only when every one is an array, Bun each that is.
+				spread = !restoreJest || list.every(Array.isArray);
+			list.forEach((r, i) => {
+				const row = spread && Array.isArray(r) ? r : [r];
 				add(mod, fill(title(name), row, i), fn && (() => fn(...row)), o, true);
 			});
+		};
 	// Vitest's: the row is handed over as it is.
 	f.for =
 		(rows: any, ...keys: any[]) =>
@@ -353,12 +407,13 @@ B.expect.getState = () => ({
 	testPath: state.path,
 	assertionCalls: counted.calls,
 });
+// Jest's, which Bun lacks: a property holds another value until the mocks are restored.
 const restoreAll = jest.restoreAllMocks;
 jest.restoreAllMocks =
 	vi.restoreAllMocks =
 	mock.restore =
 		(...a: any[]) => {
-			const r = restoreAll.apply(jest, a);
+			const r = restoreJest ? restoreJest() : restoreAll.apply(jest, a);
 			restoreSpies();
 			return r;
 		};

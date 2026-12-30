@@ -46,8 +46,17 @@ export const wrap = (
 	load: () => any,
 	names: string[] | null,
 	open?: boolean,
+	// A package's `__mocks__` file in a project from Jest: the module, until a test unmocks it.
+	standing?: { load: () => any; names: string[] },
 ) => {
 	make(path, load);
+	if (standing && !unmocked.has(path)) {
+		if (!given.has(path)) given.set(path, standing.load());
+		names = [...new Set([...standing.names, ...(names ?? [])])];
+		// (Unmocked later: a CommonJS module's `module.exports` is then its default export.)
+		const bare = load;
+		load = () => shape(bare());
+	}
 	if (!names) {
 		// A CommonJS function can't be written into: a mock that is there when it loads is the module.
 		if (given.has(path)) {
@@ -64,6 +73,8 @@ export const wrap = (
 			Object.defineProperty(module.exports, "__esModule", { value: true });
 	} else Object.defineProperty(module.exports, "__esModule", { value: true });
 	const out = module.exports;
+	// (An importer's copy of the names, translate.ts, takes what is written into one back here.)
+	if (process.env.TESTOISE_JEST) Object.defineProperty(out, Symbol.for("testoise.writes"), { value: true });
 	const e: Entry = {
 		load,
 		over: {},
@@ -90,7 +101,7 @@ export const wrap = (
 	if (given.has(path)) {
 		fresh.add(path);
 		set(e, given.get(path), true);
-	} else {
+	} else if (!standing) {
 		const real = realOf(e);
 		if (open) e.add(Object.keys(real));
 	}
@@ -152,11 +163,19 @@ const forget = (path: string) => {
 // Vitest's factory may ask for the real module and may be a promise: such a mock is made when it is asked for.
 const eager = (factory: Function) =>
 	factory.length > 0 || factory.constructor.name === "AsyncFunction";
+// When a later `jest.mock` changes nothing, as Jest has it: a mock that was made stays (a test file's factory for what
+// its set-up mocked and loaded is never called), and one inside a test moves to the top of that block only, so what was
+// imported before keeps the real module. (`__testoiseInTest` is set for a project from Jest only.)
+const late = (path: string) => {
+	const inTest = (globalThis as any).__testoiseInTest;
+	return !!inTest && known.has(path) && (given.has(path) || inTest());
+};
 (globalThis as any).__testoiseMock = (
 	path: string,
 	load: () => any,
 	factory: (importOriginal: () => Promise<any>) => any,
 ) => {
+	if (late(path)) return;
 	unmocked.delete(path);
 	if (eager(factory)) {
 		const m = factory(async () => ({ ...(known.get(path)?.real ?? load()) }));
@@ -174,6 +193,7 @@ const eager = (factory: Function) =>
 	load: () => any,
 	byHand?: () => any,
 ) => {
+	if (late(path)) return;
 	const of = () => {
 		if (byHand) return put(path, byHand(), false);
 		const e = known.get(path),
@@ -204,13 +224,14 @@ const takeAgain = () => takers.forEach((take) => take());
 	name: string,
 	access?: "get" | "set",
 ) => {
-	// (As `bun test` does: a module's names are not accessors.)
-	if (access)
+	// (As `bun test` does: a module's names are no accessors. Under Jest they have a getter, and a test may count on it.)
+	if (access === "set" || (access && !process.env.TESTOISE_JEST))
 		throw new TypeError(
 			`Cannot spy on the ${access}ter of the \`${name}\` export because the exports of a module namespace object are not accessors`,
 		);
-	const e = known.get(path)!,
-		was =
+	const e = known.get(path)!;
+	if (access) return spyGetter(e, name);
+	const was =
 			name in e.over
 				? e.over[name]
 				: e.now !== undefined && (e.whole || name in e.now)
@@ -230,19 +251,43 @@ const takeAgain = () => takers.forEach((take) => take());
 	put();
 	takeAgain();
 	const restore = spy.mockRestore.bind(spy),
-		back = () => {
-			restore();
+		takeAway = () => {
 			delete e.over[name];
 			if (had) e.over[name] = before;
 			live.delete(spy);
 			takeAgain();
 		};
 	Object.defineProperty(spy, "mockRestore", {
-		value: back,
+		value: () => {
+			restore();
+			takeAway();
+		},
 		configurable: true,
 		writable: true,
 	});
+	live.set(spy, takeAway);
+	return spy;
+};
+// The export is read through a mock function until it is restored.
+const spyGetter = (e: Entry, name: string) => {
+	const before = Object.getOwnPropertyDescriptor(e.over, name),
+		under = () =>
+			before
+				? (before.get?.() ?? before.value)
+				: e.now !== undefined && (e.whole || name in e.now)
+					? e.now[name]
+					: realOf(e)[name],
+		spy = jestOf().fn(under),
+		back = () => {
+			delete e.over[name];
+			if (before) Object.defineProperty(e.over, name, before);
+			live.delete(spy);
+			takeAgain();
+		};
+	Object.defineProperty(e.over, name, { enumerable: true, configurable: true, get: spy });
+	Object.defineProperty(spy, "mockRestore", { value: back, configurable: true, writable: true });
 	live.set(spy, back);
+	takeAgain();
 	return spy;
 };
 export const restoreSpies = () => {
