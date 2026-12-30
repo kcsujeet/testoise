@@ -527,7 +527,7 @@ const env: any = {
 	TESTOISE_COPIES: flags.bail ? "1" : copies,
 	TESTOISE_SPARE: flags.bail
 		? "0" /* it would have the next file's tests under way */
-		: (process.env.TESTOISE_SPARE ?? "1"),
+		: (process.env.TESTOISE_SPARE ?? "0"),
 	TESTOISE_PER: "1",
 	TESTOISE_FORMATS_FILE: out + "/formats.bin",
 	TESTOISE_RUN_DIR: results,
