@@ -248,6 +248,12 @@ const writesInto = (src: string, name: string) => {
 	).test(src);
 };
 
+// jsdom, as Jest sets it up, has neither `setImmediate` nor `MessageChannel`, so React does its work there on zero
+// timers. A test written against that order (a click that is over before a fetched answer is drawn) needs it.
+const SCHEDULER = /\/scheduler\/cjs\/scheduler\.(development|production)(\.min)?\.js$/,
+	STRICT = /^((?:\s*\/\*[\s\S]*?\*\/)?\s*["']use strict["'];)?/,
+	NO_TURNS = "const setImmediate = void 0, MessageChannel = void 0;\n";
+
 // A mock has to be in place before the modules it is for are loaded: as Jest's transform does, a file's `jest.mock` calls
 // are moved above its imports, and those become `await import` calls where they stand, so that they run after the mocks.
 // A name taken from an `await import` is a copy: for the modules in `spied`, and those the file mocks, it is taken again
@@ -779,6 +785,7 @@ export const startTestoiseDom = (options) => start({ ...options, speedEdits: fal
 								"({ setImmediate: globalThis.__testoiseImmediate })",
 							);
 							if (o.edits && !/\.[mc]?ts$/.test(path)) src = edit(path, src);
+							if (jest && SCHEDULER.test(path)) src = src.replace(STRICT, `$1${NO_TURNS}`);
 							if (src.includes("import.meta.")) src = named(src, path);
 							if (src.includes("require")) src = folders(src, path);
 							if (src === was) return;
