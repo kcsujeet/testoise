@@ -163,11 +163,16 @@ const forget = (path: string) => {
 // Vitest's factory may ask for the real module and may be a promise: such a mock is made when it is asked for.
 const eager = (factory: Function) =>
 	factory.length > 0 || factory.constructor.name === "AsyncFunction";
+// Jest moves a `jest.mock` inside a test to the top of that block, no higher: what was imported before keeps the real
+// module. (`__testoiseInTest` is set for a project from Jest only.)
+const late = (path: string) =>
+	known.has(path) && !!(globalThis as any).__testoiseInTest?.();
 (globalThis as any).__testoiseMock = (
 	path: string,
 	load: () => any,
 	factory: (importOriginal: () => Promise<any>) => any,
 ) => {
+	if (late(path)) return;
 	unmocked.delete(path);
 	if (eager(factory)) {
 		const m = factory(async () => ({ ...(known.get(path)?.real ?? load()) }));
@@ -185,6 +190,7 @@ const eager = (factory: Function) =>
 	load: () => any,
 	byHand?: () => any,
 ) => {
+	if (late(path)) return;
 	const of = () => {
 		if (byHand) return put(path, byHand(), false);
 		const e = known.get(path),

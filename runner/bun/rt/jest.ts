@@ -78,6 +78,16 @@ const install = () => {
 		return jest;
 	};
 
+	// Jest only warns when timers are moved while none are faked; Bun throws.
+	for (const name of Object.keys(jest).filter((k) => /^(run|advance)/.test(k))) {
+		const move = jest[name];
+		jest[name] = (...a: unknown[]) => {
+			if ((globalThis as any).__fakeClock) return move.apply(jest, a);
+			console.warn(`jest.${name}() was called but the timers are not faked. Call jest.useFakeTimers() first.`);
+			return name.endsWith("Async") ? Promise.resolve(jest) : jest;
+		};
+	}
+
 	// Jest holds two errors equal by their messages alone.
 	B.expect.addEqualityTesters([
 		(a: unknown, b: unknown) =>

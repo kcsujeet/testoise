@@ -158,6 +158,7 @@ export const state = {
 	current: null as null | { name: string; counts: Map<string, number> },
 };
 state.at = state.root;
+if (restoreJest) (globalThis as any).__testoiseInTest = () => !!state.current;
 
 const title = (n: any) => (typeof n === "function" ? n.name : String(n));
 const opts = (o: any) => (typeof o === "number" ? { timeout: o } : (o ?? {}));
@@ -271,11 +272,15 @@ const make = (
 			: add(mod, name, fn, o);
 	f.each =
 		(rows: any, ...keys: any[]) =>
-		(name: any, fn: any, o?: any) =>
-			table(rows, keys).forEach((r, i) => {
-				const row = Array.isArray(r) ? r : [r];
+		(name: any, fn: any, o?: any) => {
+			const list = table(rows, keys),
+				// Jest spreads the rows only when every one is an array, Bun each that is.
+				spread = !restoreJest || list.every(Array.isArray);
+			list.forEach((r, i) => {
+				const row = spread && Array.isArray(r) ? r : [r];
 				add(mod, fill(title(name), row, i), fn && (() => fn(...row)), o, true);
 			});
+		};
 	// Vitest's: the row is handed over as it is.
 	f.for =
 		(rows: any, ...keys: any[]) =>
