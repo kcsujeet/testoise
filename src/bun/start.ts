@@ -68,7 +68,8 @@ export const startTestoiseDom = (options: PageOptions = {}) => {
 	const g = globalThis as any;
 	if (g.__minidom) return;
 	const performance = ownPerf(),
-		began = Date.now() - performance.now();
+		began = Date.now() - performance.now(),
+		said = console.error;
 	for (const k of REPLACED) Reflect.deleteProperty(g, k);
 	// `--isolate` and `--parallel` give each test file a realm of its own, and what the optimising JIT made is thrown away
 	// with it: code runs 100 times longer before it is compiled. A hot loop still gets there.
@@ -83,8 +84,11 @@ export const startTestoiseDom = (options: PageOptions = {}) => {
 		__url: options.url ?? "http://localhost:3000/",
 		__userAgent: options.userAgent,
 		__realTime: !!options.realTime,
-		// Looked up when something is reported: a test may have its own in place by then.
-		__report: (e: unknown) => console.error(e),
+		// A test that watches console.error with a spy is told, as in Jest. A function put there otherwise (a guard that fails
+		// every test that writes an error) is not: Vitest's jsdom keeps the console it was made with, and which of the two a
+		// project comes from is not known here.
+		__report: (e: unknown) =>
+			(console.error as any).mock ? console.error(e) : said.call(console, e),
 	});
 	lendHttp(g);
 	g.__jsdom = jsdomVersion();

@@ -87,10 +87,19 @@ test("a blob's bytes are behind its own symbol, as on jsdom", () => {
 	});
 });
 
-test("what the page cannot do is reported to the console.error of that moment", () => {
+test("what the page cannot do is reported to a spy on console.error", () => {
 	const spy = jest.spyOn(console, "error").mockImplementation(() => {});
 	window.alert("hello");
 	const said = spy.mock.calls.map(([e]) => (e as Error).message);
 	spy.mockRestore();
 	expect(said).toEqual(["Not implemented: window.alert"]);
+});
+
+test("a function put in place of console.error is not told of what the page cannot do", () => {
+	const was = console.error;
+	let told = 0;
+	console.error = () => told++;
+	window.alert("hello");
+	console.error = was;
+	expect(told).toBe(0);
 });
