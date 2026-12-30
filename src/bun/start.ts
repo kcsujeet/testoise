@@ -11,7 +11,7 @@ export type PageOptions = {
 	/** The page's address. */
 	url?: string;
 	userAgent?: string;
-	/** `false`: React and Emotion run exactly as published. */
+	/** `true`: speed edits to React, Emotion and other packages as they load. Off unless asked for. */
 	speedEdits?: boolean;
 	/** `true`: timers take their full time. */
 	realTime?: boolean;

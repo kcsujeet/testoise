@@ -8,7 +8,7 @@ const built = (name: string) =>
 const REPLACED = /^(node|jsdom|happy-dom)$/;
 
 export type DomOptions = {
-	/** `false`: React and Emotion run exactly as published. */
+	/** `true`: speed edits to React, Emotion and other packages as they load. Off unless asked for. */
 	speedEdits?: boolean;
 	/** `false`: every test file loads its packages again. */
 	keepPackages?: boolean;
