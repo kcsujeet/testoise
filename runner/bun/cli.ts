@@ -463,7 +463,14 @@ const bunTest = async (
 		],
 		{
 			cwd,
-			env: { ...process.env, ...TURNS },
+			// `bun test` frees as much as it takes: handed back at once. And the engine is told it has 100 MB to work in: it
+			// cleans up sooner. A large file then takes a third less at its peak, for up to a quarter more work.
+			env: {
+				BUN_JSC_forceRAMSize: "100000000",
+				MIMALLOC_PURGE_DELAY: "0",
+				...process.env,
+				...TURNS,
+			},
 			stdin: "ignore",
 			stdout: "pipe",
 			stderr: "pipe",
@@ -742,8 +749,10 @@ const instead: Awaited<ReturnType<typeof bunTest>>[] = [],
 	needed = new Map<string, number>();
 if (failed.size && !process.env.TESTOISE_NO_RECHECK) {
 	const queue = [...failed];
+	// (On Linux each `bun test` holds a third more than on a Mac: one fewer, so that together they stay under the copies.)
+	const atOnce = Math.min(Number(copies), process.platform === "linux" ? 3 : Infinity);
 	await Promise.all(
-		Array.from({ length: Math.min(Number(copies), queue.length) }, async () => {
+		Array.from({ length: Math.min(atOnce, queue.length) }, async () => {
 			for (let key; (key = queue.shift()); ) {
 				const f = fileOf(key);
 				// (`bun test` sets no limit on what hung here: should it hang there too, the run still ends.)

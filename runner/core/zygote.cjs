@@ -328,6 +328,8 @@ module.exports = async (R, files, one) => {
 		live.delete(pid);
 		free.push(w.slot);
 		w.status = st[0];
+		if (w.status >> 8 === LARGE && ++large >= 8 && large * 2 > made % 1e5)
+			afresh = true;
 		if (board) RW.board_lost(w.slot, pid);
 		report(w);
 		// Copies that end before they have taken a file: the next would too.
@@ -438,6 +440,35 @@ module.exports = async (R, files, one) => {
 				},
 			});
 	};
+	// Memory. A copy that holds much after a file is not put back: it ends and a fresh one takes its place, which takes about as
+	// long as putting much memory back and leaves nothing behind. Once most copies end that way they are not noted either
+	// (10 to 40 ms a copy), and each runs one file. And no further copy is started while those at work hold more than their
+	// share together, so that large files do not all run at once.
+	const KEEP = 100, // MB a copy may hold and still be put back
+		BUDGET = 100 * N; // MB for the copies at work together
+	const sizeOf = linux
+		? linux.sizeOf
+		: (pid) => {
+				const b = new BigUint64Array(64);
+				return c.proc_pid_rusage(pid, 6, ptr(b)) ? 0 : Number(b[9]) / 1e6;
+			};
+	const LARGE = 11; // exit code of a copy that ended for what it held
+	let large = 0,
+		afresh = false; // from then on: a copy for every file
+	const mine = linux ? () => sizeOf("self") : footprint;
+	let seen = 0,
+		over = false;
+	// Is there no memory for one more copy? (Looked up twenty times a second at most: on Linux a look walks a copy's pages.)
+	const full = () => {
+		if (live.size < 2) return false;
+		if (R.now() - seen > 50) {
+			seen = R.now();
+			let held = KEEP;
+			for (const pid of live.keys()) held += sizeOf(pid);
+			over = held > BUDGET;
+		}
+		return over;
+	};
 	// Waits for a copy to end; while a place is taken outside, it looks for that to end too.
 	const wait = () => {
 		if (!away) return reap();
@@ -453,11 +484,12 @@ module.exports = async (R, files, one) => {
 	const room = () => {
 		if (!board) {
 			while (live.size >= N + SPARE - away) wait();
+			for (; full(); Bun.sleepSync(3)) reap(true);
 			return;
 		}
 		for (;;) {
 			if (!free.length) wait();
-			else if (taken()) {
+			else if (taken() || full()) {
 				reap(true);
 				Bun.sleepSync(3);
 			} else return;
@@ -530,7 +562,7 @@ module.exports = async (R, files, one) => {
 		if (pid === 0) {
 			become(base, slot);
 			let n = 0;
-			if (RW && !bare && !single) {
+			if (RW && !bare && !single && !afresh) {
 				const had = new Set(open());
 				if (env.TESTOISE_VERIFY) RW.verify(1);
 				n = RW.snap();
@@ -587,6 +619,7 @@ module.exports = async (R, files, one) => {
 		mask = proc.umask();
 	// The copy: runs its files, writes a line for each, ends.
 	const finish = async (me, r) => {
+		let end = 0;
 		for (let i = 0, f; ; ) {
 			if (i) r = await one(f);
 			else {
@@ -610,7 +643,7 @@ module.exports = async (R, files, one) => {
 				fs.appendFileSync(me.base + ".used", JSON.stringify(R.used()) + "\n");
 			// A file that made a huge buffer (oxlint's rule tester: 2 GB, almost none of it used) leaves the engine thinking that much
 			// is in use: it would hardly clean up any more and the next file would pile up garbage (1.1 GB instead of 0.26).
-			if (RW && !bare && !single) {
+			if (RW && !bare && !single && !afresh) {
 				// Threads started while the file ran (the engine's helpers for clean-ups, a native library's) end here; should one stay, this copy makes place for a new one.
 				const n = RW.threads();
 				if (n > 1 && env.TESTOISE_TRACE) {
@@ -618,7 +651,8 @@ module.exports = async (R, files, one) => {
 					RW.names();
 				}
 				const left = n > 1 ? RW.quiet() : 0;
-				if (waiting() && !left) {
+				if (waiting() && !left && mine() > KEEP) end = LARGE;
+				else if (waiting() && !left) {
 					if (board)
 						RW.press(RW.board_mem(me.slot, footprint()) > 137 * N ? 1 : 0);
 					RW.back(me.n + 1);
@@ -644,7 +678,7 @@ module.exports = async (R, files, one) => {
 			if (!f) break;
 		}
 		count();
-		c._exit(0);
+		c._exit(end);
 	};
 	// Work done, in millions of instructions and clock ticks: hardly changes when the machine is busy with something else.
 	const count = () =>
@@ -660,10 +694,14 @@ module.exports = async (R, files, one) => {
 			proc.resourceUsage().userCPUTime / 1e6 +
 			proc.resourceUsage().systemCPUTime / 1e6,
 	});
+	// Set where one process both holds the set and says how the whole run went: see `lone` below.
+	let whole;
 	const ended = () => {
 		count();
-		if (board) fs.appendFileSync(out + "/sides", JSON.stringify(own()) + "\n");
-		else
+		if (board) {
+			fs.appendFileSync(out + "/sides", JSON.stringify(own()) + "\n");
+			whole?.();
+		} else
 			fs.writeFileSync(
 				out + "/parent.json",
 				JSON.stringify({ most: N, top: 0, ...own() }),
@@ -731,20 +769,8 @@ module.exports = async (R, files, one) => {
 			} catch {}
 			if (st[0]) bad ||= st[0] >> 8 || 4;
 		};
-		if (linux) linux.note();
-		for (; g < sides.length && !bad; g++) {
-			const pid = fork(running);
-			if (!pid) {
-				child = true;
-				break;
-			}
-			running.set(pid, g);
-			while (!bad && RW.board_waits(g) > 0) look();
-		}
-		if (!child) {
-			while (running.size) look(true);
-			if (bad) c._exit(bad);
-			count();
+		// How the run went, told once every set has ended.
+		const tell = () => {
 			fs.writeFileSync(
 				out + "/needs",
 				JSON.stringify(
@@ -771,9 +797,30 @@ module.exports = async (R, files, one) => {
 					cpu: sum("cpu"),
 				}),
 			);
-			c._exit(0);
+		};
+		// With one set and nothing outside to watch, no process is needed above the one that holds the set: this one holds it.
+		// (One more would keep its own copy of every page the set-up writes: 50 MB and more for a large suite.)
+		const lone = sides.length === 1 && !away && !GO;
+		if (linux) linux.note();
+		for (; !lone && g < sides.length && !bad; g++) {
+			const pid = fork(running);
+			if (!pid) {
+				child = true;
+				break;
+			}
+			running.set(pid, g);
+			while (!bad && RW.board_waits(g) > 0) look();
 		}
-		become(out + "/set" + g, 1);
+		if (lone) {
+			whole = tell;
+			env.JEST_WORKER_ID = "1"; // (as a set's own process has it: see `become`)
+		} else if (!child) {
+			while (running.size) look(true);
+			if (bad) c._exit(bad);
+			count();
+			tell();
+			c._exit(0);
+		} else become(out + "/set" + g, 1);
 		made = (g + 1) * 1e5;
 		away = 0;
 		bare = g >= big.length;
@@ -790,7 +837,9 @@ module.exports = async (R, files, one) => {
 		big = [sides[g]];
 	} else {
 		let k = 0;
-		while (k < big.length && !apart(k)) k++;
+		// (A single set and nothing beside it: held here, as above.)
+		while (!(big.length === 1 && !fresh.length) && k < big.length && !apart(k))
+			k++;
 		if (k === big.length) {
 			const me = spread(fresh);
 			return me ? finish(me, await one(take(me))) : ended();
