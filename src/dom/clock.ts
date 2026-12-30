@@ -370,7 +370,10 @@ const start = () => {
 
 		{
 			const D = Date,
-				ahead = () => (g.__fakeClock || g.__timeSet ? 0 : off);
+				// React reads `performance.now` around each piece of its work: nothing else is asked until the clock has jumped,
+				// and then the time just read is handed on, so that it is not read twice.
+				ahead = (t?: number) =>
+					off === 0 || g.__fakeClock || g.__timeSet?.(t) ? 0 : off;
 			const When: any = function (this: any, ...a: any[]): any {
 				if (!new.target) return new D(D.now() + ahead()).toString();
 				if (new.target === When && a.length < 2)
@@ -391,7 +394,10 @@ const start = () => {
 			if (!g.__fixedLanguage) Reflect.set(D.prototype, "constructor", When);
 			try {
 				Object.defineProperty(perf, "now", {
-					value: () => real() + ahead(),
+					value: () => {
+						const t = real();
+						return t + ahead(t);
+					},
 					configurable: true,
 					writable: true,
 				});
