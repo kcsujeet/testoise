@@ -8,5 +8,5 @@
 		]
 	},
 	"moduleNameMapper": { "^(\\.{1,2}/.*)\\.js$": "$1" },
-	"setupFilesAfterEnv": ["@ilamy/testoise/overdraw"]
+	"setupFilesAfterEnv": ["@ilamy/testoise/overdraw", "./stacks.setup.tsx"]
 }

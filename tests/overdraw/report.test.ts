@@ -7,6 +7,7 @@ import {
 	overLimit,
 	reportOf,
 	type Sources,
+	splitBlind,
 } from "../../src/overdraw/report.js";
 
 type Over = { [Key in keyof Entry]?: Entry[Key] | undefined };
@@ -19,6 +20,7 @@ const entry = (over: Over = {}): Entry =>
 		unseen: 380,
 		inside: { name: "Price", file: "/app/Price.tsx", size: 20 },
 		sure: true,
+		blind: 0,
 		...over,
 	}) as Entry;
 const sources: Sources = {
@@ -57,6 +59,29 @@ describe("filesOf", () => {
 	});
 });
 
+describe("tests whose writers overdraw cannot see", () => {
+	it("are left out, and said to be", () => {
+		const { seen, warning } = splitBlind(
+			[
+				entry({ blind: 0 }),
+				entry({ file: "/app/a.test.tsx", drew: 300, blind: 290 }),
+			],
+			sources,
+		);
+		expect(seen.map((e) => e.file)).toEqual(["/app/Form.test.tsx"]);
+		expect(warning).toContain(
+			"could not tell which component drew 290 of 300 elements, in 1 test of 2",
+		);
+		expect(warning).toContain("a.test.tsx");
+	});
+
+	it("are not those with a few elements it could not place", () => {
+		const { seen, warning } = splitBlind([entry({ blind: 40 })], sources);
+		expect(seen).toHaveLength(1);
+		expect(warning).toBeUndefined();
+	});
+});
+
 describe("reportOf", () => {
 	it("says where the test is, what it drew, what to render, and how to fix it", () => {
 		const report = reportOf(filesOf([entry()], sources));
@@ -66,6 +91,14 @@ describe("reportOf", () => {
 			"Drew 400 elements, but looked only inside <Price> (20).\n    Price.tsx",
 		);
 		expect(report).toContain("How to fix a test");
+	});
+
+	it("asks for a test of the whole screen, and for the test to stay in its file", () => {
+		const report = reportOf(filesOf([entry()], sources));
+		expect(report).toContain(
+			"keep at least one test on the whole screen for each part you take out of it",
+		);
+		expect(report).toContain("Leave the test in the file it is in");
 	});
 
 	it("is the same in whatever order the tests ran", () => {

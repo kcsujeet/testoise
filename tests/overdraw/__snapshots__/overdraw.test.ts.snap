@@ -19,9 +19,13 @@ Tests that need only one component of what they draw:
     Drew 207 elements, but looked only inside <Price> (3).
     Price.tsx
 
-How to fix a test: move it beside the component named above, and render only that component, with the props it needs.
-Keep a test or two on the whole screen, to show that the parts work together.
-Leave a test where it is if it checks something the parent does, such as passing a value down. To say so, put a comment above it:
+How to fix a test:
+1. Render only the component named above, with the props it needs.
+2. Required: keep at least one test on the whole screen for each part you take out of it. A test of the part alone cannot
+   fail when the screen leaves the part out, or passes it the wrong value.
+3. Leave the test in the file it is in. A new test file has a cost of its own, which can be more than the test saves, so
+   move it only for another reason.
+Leave a test as it is if it checks something the parent does, such as passing a value down. To say so, put a comment above it:
   // overdraw-ok: checks that the form passes the saved price down
 "
 `;
@@ -45,9 +49,13 @@ Tests that need only one component of what they draw:
     Drew 207 elements, but looked only inside <Price> (3).
     Price.tsx
 
-How to fix a test: move it beside the component named above, and render only that component, with the props it needs.
-Keep a test or two on the whole screen, to show that the parts work together.
-Leave a test where it is if it checks something the parent does, such as passing a value down. To say so, put a comment above it:
+How to fix a test:
+1. Render only the component named above, with the props it needs.
+2. Required: keep at least one test on the whole screen for each part you take out of it. A test of the part alone cannot
+   fail when the screen leaves the part out, or passes it the wrong value.
+3. Leave the test in the file it is in. A new test file has a cost of its own, which can be more than the test saves, so
+   move it only for another reason.
+Leave a test as it is if it checks something the parent does, such as passing a value down. To say so, put a comment above it:
   // overdraw-ok: checks that the form passes the saved price down
 "
 `;
@@ -71,9 +79,13 @@ Tests that need only one component of what they draw:
     Drew 207 elements, but looked only inside <Price> (3).
     Price.tsx
 
-How to fix a test: move it beside the component named above, and render only that component, with the props it needs.
-Keep a test or two on the whole screen, to show that the parts work together.
-Leave a test where it is if it checks something the parent does, such as passing a value down. To say so, put a comment above it:
+How to fix a test:
+1. Render only the component named above, with the props it needs.
+2. Required: keep at least one test on the whole screen for each part you take out of it. A test of the part alone cannot
+   fail when the screen leaves the part out, or passes it the wrong value.
+3. Leave the test in the file it is in. A new test file has a cost of its own, which can be more than the test saves, so
+   move it only for another reason.
+Leave a test as it is if it checks something the parent does, such as passing a value down. To say so, put a comment above it:
   // overdraw-ok: checks that the form passes the saved price down
 "
 `;

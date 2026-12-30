@@ -1,5 +1,5 @@
 import { join, relative, sep } from "node:path";
-import type { Framework, Part, Tree } from "./framework.js";
+import { type Framework, PACKAGE, type Part, type Tree } from "./framework.js";
 
 /** What one test drew and looked at. One line of the log. */
 export interface Entry {
@@ -11,10 +11,12 @@ export interface Entry {
 	drew: number;
 	/** How many of them are in components that the test never looked into. */
 	unseen: number;
-	/** The biggest component, at most half of the page, that holds everything the test looked at. */
+	/** The biggest component, at most half of the page, that holds and wrote everything the test looked at. */
 	inside?: { name: string; file: string; size: number };
 	/** Every assertion was about elements on the page, so there is nothing the smaller component could miss. */
 	sure: boolean;
+	/** How many of the elements on the page were drawn by a component that could not be told. */
+	blind: number;
 }
 
 /** Below this, a smaller screen saves nothing worth the change. */
@@ -23,7 +25,6 @@ const SHARE = 0.5;
 
 const HELPER =
 	/(^|[\\/])(__tests__|__mocks__|tests?)[\\/]|\.(test|spec)\.|test[-_.]?utils/i;
-const PACKAGE = /[\\/]node_modules[\\/]/;
 /** Neither from a package nor from a test helper. (Only the path inside the project says which: it can be in a `test` folder itself.) */
 const isApp = (file: string, root: string) =>
 	!PACKAGE.test(file) && !HELPER.test(relative(root, file));
@@ -58,6 +59,9 @@ export class Recording {
 	private seen = new Set<number>();
 	private sizes = new Map<number, number>();
 	private common: Part[] | undefined;
+	/** The components that wrote everything the test looked at. */
+	private writers: number[] | undefined;
+	private blind = 0;
 
 	constructor(
 		private framework: Framework,
@@ -89,6 +93,8 @@ export class Recording {
 		const common = this.common ?? holders;
 		const split = common.findIndex((part, i) => part.id !== holders[i]?.id);
 		this.common = split === -1 ? common : common.slice(0, split);
+		const wrote = holders.filter((part) => part.wrote).map((part) => part.id);
+		this.writers = this.writers?.filter((id) => wrote.includes(id)) ?? wrote;
 	}
 
 	/** The value of an assertion, and what it is compared to. */
@@ -103,10 +109,9 @@ export class Recording {
 	/** Reads what is on the page. Called before it goes, and when the test ends. */
 	read() {
 		this.drawn();
-		this.unseen = Math.max(
-			this.unseen,
-			unseenIn(this.framework.tree(), this.seen, this.root),
-		);
+		const { parts, blind } = this.framework.tree();
+		this.unseen = Math.max(this.unseen, unseenIn(parts, this.seen, this.root));
+		this.blind = Math.max(this.blind, blind);
 	}
 
 	entry(file: string, test: string): Entry {
@@ -115,6 +120,7 @@ export class Recording {
 			.map((part) => ({ ...part, size: this.sizes.get(part.id) ?? part.size }))
 			.find(
 				(part) =>
+					this.writers?.includes(part.id) &&
 					part.size <= this.drew * SHARE &&
 					part.file?.startsWith(join(root, sep)) &&
 					isApp(part.file, root) &&
@@ -128,6 +134,7 @@ export class Recording {
 			drew: this.drew,
 			unseen: Math.min(this.unseen, this.drew),
 			sure: this.onlyElements,
+			blind: Math.min(this.blind, this.drew),
 			...(inside?.file && {
 				inside: { name: inside.name, file: inside.file, size: inside.size },
 			}),

@@ -79,9 +79,40 @@ const share = (part: number, whole: number) =>
 const sum = (files: TestFile[], key: "drew" | "unseen") =>
 	files.reduce((total, file) => total + file[key], 0);
 
-const FIX = `How to fix a test: move it beside the component named above, and render only that component, with the props it needs.
-Keep a test or two on the whole screen, to show that the parts work together.
-Leave a test where it is if it checks something the parent does, such as passing a value down. To say so, put a comment above it:
+/** A test where more than this share of the elements have a writer that cannot be told is not judged. */
+const MOST_BLIND = 0.1;
+
+/** The tests that can be judged, and what to say about the rest. */
+export const splitBlind = (
+	entries: Entry[],
+	sources: Sources,
+): { seen: Entry[]; warning: string | undefined } => {
+	const isBlind = (entry: Entry) => entry.blind > entry.drew * MOST_BLIND;
+	const blind = entries.filter(isBlind);
+	const seen = entries.filter((entry) => !isBlind(entry));
+	if (!blind.length) return { seen, warning: undefined };
+	const paths = [...new Set(blind.map((e) => sources.short(e.file)))].sort();
+	const total = (key: "drew" | "blind") =>
+		count(blind.reduce((all, entry) => all + entry[key], 0));
+	const warning = [
+		`overdraw: could not tell which component drew ${total("blind")} of ${total("drew")} elements, in ${plural(blind.length, "test")} of ${count(entries.length)}. They are not in any report:`,
+		...paths.slice(0, 10).map((path) => `  ${path}`),
+		...(paths.length > 10
+			? [`  … and ${plural(paths.length - 10, "file")} more`]
+			: []),
+		"React notes who wrote each tag only in its development build, and with React 18 only if the JSX is compiled for",
+		"development. Also look for a setup file that sets React's `recentlyCreatedOwnerStacks`.",
+	].join("\n");
+	return { seen, warning };
+};
+
+const FIX = `How to fix a test:
+1. Render only the component named above, with the props it needs.
+2. Required: keep at least one test on the whole screen for each part you take out of it. A test of the part alone cannot
+   fail when the screen leaves the part out, or passes it the wrong value.
+3. Leave the test in the file it is in. A new test file has a cost of its own, which can be more than the test saves, so
+   move it only for another reason.
+Leave a test as it is if it checks something the parent does, such as passing a value down. To say so, put a comment above it:
   // overdraw-ok: checks that the form passes the saved price down`;
 
 /** The components that would do for this file's tests, the most useful first. */

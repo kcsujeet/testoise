@@ -1,4 +1,11 @@
-import type { Framework, Listener, Part, Tree } from "./framework.js";
+import {
+	type Framework,
+	type Holder,
+	type Listener,
+	PACKAGE,
+	type Part,
+	type Tree,
+} from "./framework.js";
 
 /** The parts of React's internal tree that are read here. The same in React 18 and 19, unless noted. */
 interface Fiber {
@@ -9,6 +16,9 @@ interface Fiber {
 	return: Fiber | null;
 	alternate: Fiber | null;
 	stateNode: unknown;
+	/** The props it was last drawn with. */
+	memoizedProps?: { children?: unknown } | null;
+	/** The component that was drawing when the tag was made. Only React's development build has it. */
 	_debugOwner?: Fiber | null;
 	/** React 19: an error made where the tag is written. */
 	_debugStack?: { stack?: string } | null;
@@ -40,10 +50,13 @@ const nameOf = (type: Named | null | undefined): string =>
 
 const FRAME = /\(?((?:file:\/\/)?(?:[A-Za-z]:)?[\\/][^)]*?):\d+:\d+\)?$/;
 const REACT_ITSELF = /node_modules[\\/]react[\\/]/;
-const REACT_BELOW = /react-dom|react[-_]stack[-_]bottom/;
+// (react-dom's own files, not a package whose folder names it as one that it goes with.)
+const REACT_BELOW = /node_modules[\\/]react-dom[\\/]|react[-_]stack[-_]bottom/;
 
-/** The file of the outermost call before React's own: the component that wrote the tag. */
-export const fileInStack = (stack: string): string | undefined => {
+/**
+ * The files of the calls before React's own, from where the tag is written out to the component that was drawing.
+ */
+export const filesInStack = (stack: string): string[] => {
 	const lines = stack.split("\n").slice(1);
 	const end = lines.findIndex((line) => REACT_BELOW.test(line));
 	return lines
@@ -51,9 +64,30 @@ export const fileInStack = (stack: string): string | undefined => {
 		.filter((line) => !REACT_ITSELF.test(line))
 		.map((line) => line.trim().match(FRAME)?.[1])
 		.filter((file) => file !== undefined)
-		.at(-1)
-		?.replace(/^file:\/\//, "")
-		.replace(/\?.*$/, "");
+		.map((file) => file.replace(/^file:\/\//, "").replace(/\?.*$/, ""));
+};
+
+/**
+ * Whether the children that were handed to the owner are in this tag, however deep: then what the tag shows came from
+ * further up, and the owner only put it there.
+ */
+const passesOn = (owner: Fiber, tag: Fiber) => {
+	// (React keeps two copies of each, and the one at hand can be the older of the two.)
+	const handed = [owner, owner.alternate]
+		.map((copy) => copy?.memoizedProps?.children)
+		.filter((children) => !["undefined", "boolean"].includes(typeof children))
+		.filter((children) => children !== null);
+	const holds = (fiber: Fiber): boolean => {
+		const put = fiber.memoizedProps?.children;
+		if (
+			handed.some((c) => put === c || (Array.isArray(put) && put.includes(c)))
+		)
+			return true;
+		for (let child = fiber.child; child; child = child.sibling)
+			if (holds(child)) return true;
+		return false;
+	};
+	return handed.length > 0 && holds(tag);
 };
 
 /** Listens to React. Has to be called before react-dom loads: that is when React looks for a listener. */
@@ -91,8 +125,10 @@ export const listenToReact = (listener: Listener): Framework => {
 				const type = fiber._debugOwner?.type as object | undefined;
 				if (type && !files.has(type)) {
 					const stack = fiber._debugStack?.stack;
+					// (The outermost call is the component's own, so it names the component's file.)
 					const file =
-						fiber._debugSource?.fileName ?? (stack && fileInStack(stack));
+						fiber._debugSource?.fileName ??
+						(stack && filesInStack(stack).at(-1));
 					if (file) files.set(type, file);
 				}
 				const size = (fiber.tag === ELEMENT ? 1 : 0) + visit(fiber.child);
@@ -116,21 +152,70 @@ export const listenToReact = (listener: Listener): Framework => {
 		size,
 	});
 
+	const fileOf = (fiber: Fiber) => files.get(fiber.type as object);
+
+	/** Where a tag is written, which is in a package only if all of the calls that led to it are. */
+	const writtenIn = (tag: Fiber): string | undefined => {
+		if (tag._debugSource?.fileName) return tag._debugSource.fileName;
+		const stack = tag._debugStack?.stack;
+		return stack
+			? filesInStack(stack).find((file) => !PACKAGE.test(file))
+			: undefined;
+	};
+
+	/**
+	 * The component a tag is written in. React names the one that was drawing, which is not it when the tag is in a function
+	 * that was handed down (a render prop): then it is the one further up in whose file the tag is written.
+	 */
+	const writerOf = (tag: Fiber, owner: Fiber) => {
+		const file = writtenIn(tag);
+		if (!file || file === fileOf(owner)) return owner;
+		for (let above = owner._debugOwner; above?.type; above = above._debugOwner)
+			if (fileOf(above) === file) return above;
+		return owner;
+	};
+
+	/** The components that wrote what is in an element, and those that wrote them. */
+	const writersOf = (element: Fiber | null | undefined) => {
+		const writers = new Set<number>();
+		let tag = element;
+		// Until the component is found that did more with the element than hand it on.
+		let handed = true;
+		while (tag?._debugOwner?.type) {
+			const owner: Fiber = tag._debugOwner;
+			if (handed && passesOn(owner, tag)) {
+				tag = owner;
+				continue;
+			}
+			handed = false;
+			tag = writerOf(tag, owner);
+			writers.add(idOf(tag));
+		}
+		return writers;
+	};
+
 	/** The components below a fiber, and how many elements are on the page there. */
-	const read = (first: Fiber | null): { parts: Tree[]; size: number } => {
+	const read = (
+		first: Fiber | null,
+	): { parts: Tree[]; size: number; blind: number } => {
 		const parts: Tree[] = [];
 		let total = 0;
+		let blind = 0;
 		for (let fiber = first; fiber; fiber = fiber.sibling) {
 			const below = read(fiber.child);
 			const shown =
 				fiber.tag === ELEMENT && (fiber.stateNode as Element).isConnected;
 			const size = below.size + (shown ? 1 : 0);
 			total += size;
+			// (No `_debugOwner` at all: React's production build, which notes nothing.)
+			const owner = fiber._debugOwner;
+			const unknown = owner === undefined || (!!owner?.type && !fileOf(owner));
+			blind += below.blind + (shown && unknown ? 1 : 0);
 			if (isComponent(fiber))
 				parts.push({ ...partOf(fiber, size), children: below.parts });
 			else parts.push(...below.parts);
 		}
-		return { parts, size: total };
+		return { parts, size: total, blind };
 	};
 
 	const global = globalThis as Record<string, unknown>;
@@ -176,27 +261,37 @@ export const listenToReact = (listener: Listener): Framework => {
 					break;
 				}
 			}
-			const parts: Part[] = [];
+			const writers = writersOf(fiber);
+			const holders: Holder[] = [];
 			for (; fiber; fiber = fiber.return)
-				if (isComponent(fiber)) parts.unshift(partOf(fiber, sizeOf(fiber)));
-			return parts;
+				if (isComponent(fiber)) {
+					const part = partOf(fiber, sizeOf(fiber));
+					holders.unshift({ ...part, wrote: writers.has(part.id) });
+				}
+			return holders;
 		},
 		tree() {
 			walk();
-			return [...roots].flatMap((root) => read(root.current.child).parts);
+			const pages = [...roots].map((root) => read(root.current.child));
+			return {
+				parts: pages.flatMap((page) => page.parts),
+				blind: pages.reduce((sum, page) => sum + page.blind, 0),
+			};
 		},
 	};
 };
 
 /**
  * React stops noting where tags are written after 10,000 of them in a second. The report would then depend on how fast
- * the machine is, so the limit is taken off.
+ * the machine is, so the limit is taken off. Setup files that run later can put a limit of their own here (to make tests
+ * faster in CI), so this is done again before each test.
  */
 export const noteEveryTag = (react: Record<string, unknown> | undefined) => {
 	const internals =
 		react?.__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
+	// (Not `Object.defineProperty`, which throws if it was made unchangeable. The report then says what it could not see.)
 	if (internals)
-		Object.defineProperty(internals, "recentlyCreatedOwnerStacks", {
+		Reflect.defineProperty(internals as object, "recentlyCreatedOwnerStacks", {
 			get: () => 0,
 			set() {},
 		});

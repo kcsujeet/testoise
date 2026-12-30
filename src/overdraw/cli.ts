@@ -19,6 +19,7 @@ import {
 	overLimit,
 	reportOf,
 	type Sources,
+	splitBlind,
 } from "./report.js";
 
 const HELP = `Usage: overdraw [options] <your test command>
@@ -42,7 +43,13 @@ const run = (command: string[], to: string) =>
 		const [name = "", ...args] = command;
 		const child = spawn(name, args, {
 			stdio: "inherit",
-			env: { ...process.env, OVERDRAW: to },
+			env: {
+				...process.env,
+				OVERDRAW: to,
+				// Bun (JavaScriptCore) drops the caller from the stack when a tag is the last thing it does, so React would not
+				// note who wrote it. Other runtimes pass this by.
+				BUN_JSC_useTailCalls: "0",
+			},
 			shell: process.platform === "win32",
 		});
 		// (Ctrl+C reaches the tests by itself. This waits for them, to clean up after.)
@@ -110,10 +117,15 @@ const main = async (args: string[]): Promise<number> => {
 			);
 			return code || 1;
 		}
-		const files = filesOf(entries, sources());
-		console.log(`\n${reportOf(files, options.has("--all"))}`);
+		const from = sources();
+		const { seen, warning } = splitBlind(entries, from);
+		const files = filesOf(seen, from);
+		if (seen.length) console.log(`\n${reportOf(files, options.has("--all"))}`);
+		if (warning) console.error(`\n${warning}`);
 		// Tests that failed stopped early, so their numbers say nothing.
 		if (code) return code;
+		// A report that leaves tests out neither passes nor sets the limits.
+		if (warning) return 1;
 
 		const limits: Limits | undefined = existsSync(LIMITS)
 			? JSON.parse(readFileSync(LIMITS, "utf8"))

@@ -7,12 +7,13 @@ import {
 	watchExpect,
 	watchScreen,
 } from "./looks.js";
-import { listenToReact } from "./react.js";
+import { listenToReact, noteEveryTag } from "./react.js";
 import { Recording } from "./record.js";
 
 export interface Runner {
 	expect: Expect;
 	chai?: Chai;
+	beforeAll(fn: () => void): void;
 	beforeEach(fn: () => void): void;
 	afterEach(fn: () => void): void;
 }
@@ -31,8 +32,14 @@ export const start = (to: string) => {
 	});
 	now = new Recording(framework, root);
 
-	return (runner: Runner, screen: Record<string, unknown> | undefined) => {
+	return (
+		runner: Runner,
+		react: Record<string, unknown> | undefined,
+		screen: Record<string, unknown> | undefined,
+	) => {
 		const { expect } = runner;
+		const noteTags = () => noteEveryTag(react);
+		noteTags();
 		const wrapMatchers = watchExpect(runner, (value, others) =>
 			now.assert(value, others),
 		);
@@ -42,7 +49,9 @@ export const start = (to: string) => {
 		mkdirSync(to, { recursive: true });
 		const log = join(to, `${process.pid}.jsonl`);
 
+		runner.beforeAll(noteTags);
 		runner.beforeEach(() => {
+			noteTags();
 			now = new Recording(framework, root);
 			wrapMatchers();
 		});
