@@ -1,32 +1,52 @@
-# eslint-plugin-slow-tests
+# Lint rules for slow tests
 
-ESLint rules that find tests which are slow for no good reason. They work with Jest, Vitest, Bun and Node tests, and do not need testoise. Not published yet.
+`@ilamy/testoise/lint` finds tests that are slow for no good reason. It works on its own: you do not need to use anything else from testoise, and it does not matter whether your tests run on Jest, Vitest, Bun or Node.
 
-[REPORT.md](./REPORT.md) says how they were measured, and what a lint rule cannot see.
+[The report](./lint-report.md) says how the rules were measured, and what a lint rule cannot see.
 
 ## Use
+
+```bash
+npm install --save-dev @ilamy/testoise
+```
 
 ESLint 9 or later:
 
 ```js
 // eslint.config.js
-import slowTests from "eslint-plugin-slow-tests";
+import testoise from "@ilamy/testoise/lint";
 
-export default [slowTests.configs.recommended];
+export default [testoise.configs.recommended];
 ```
 
 Oxlint, whose support for JavaScript plugins is in alpha:
 
 ```json
 {
-	"jsPlugins": ["eslint-plugin-slow-tests"],
+	"jsPlugins": ["@ilamy/testoise/lint"],
 	"overrides": [
 		{
 			"files": ["**/*.{test,spec}.{js,jsx,ts,tsx}"],
-			"rules": { "slow-tests/no-real-sleep": "error", "slow-tests/no-wait-for-absence": "error" }
+			"rules": {
+				"testoise/no-real-sleep": "error",
+				"testoise/no-wait-for-absence": "error"
+			}
 		}
 	]
 }
+```
+
+To turn on a rule that is off by default, or to change an option:
+
+```js
+export default [
+	testoise.configs.recommended,
+	{
+		files: ["**/*.test.tsx"],
+		plugins: { testoise },
+		rules: { "testoise/no-repeated-render": ["warn", { minimum: 4 }] },
+	},
+];
 ```
 
 ## Rules

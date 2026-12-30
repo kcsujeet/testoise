@@ -1,11 +1,11 @@
-import rule from "../rules/no-repeated-render.js";
+import rule from "../../src/lint/rules/no-repeated-render.js";
 import { tester } from "./tester.js";
 
-const test = (body, title = body.length) =>
+const test = (body: string, title: string | number = body.length) =>
 	`it("${title}", async () => { ${body} });`;
-const file = (...bodies) =>
+const file = (...bodies: string[]) =>
 	bodies.map((body, i) => test(body, `t${i}`)).join("\n");
-const repeated = (code, lines = "1, 2, 3", options) => ({
+const repeated = (code: string, lines = "1, 2, 3", options?: object) => ({
 	code,
 	options: options ? [options] : [],
 	errors: [

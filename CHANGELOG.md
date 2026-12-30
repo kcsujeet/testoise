@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+### Added
+- `@ilamy/testoise/lint`: ESLint and Oxlint rules that find slow tests. They work without the rest of testoise.
+
 ## [0.1.0] - 2026-03-18
 ### Added
 - Improved project description in README and package.json.

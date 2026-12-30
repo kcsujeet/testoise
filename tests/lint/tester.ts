@@ -1,4 +1,4 @@
-import { describe, it } from "node:test";
+import { describe, it } from "bun:test";
 import parser from "@typescript-eslint/parser";
 import { RuleTester } from "eslint";
 

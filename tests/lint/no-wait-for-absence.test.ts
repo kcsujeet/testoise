@@ -1,10 +1,10 @@
-import rule from "../rules/no-wait-for-absence.js";
+import rule from "../../src/lint/rules/no-wait-for-absence.js";
 import { tester } from "./tester.js";
 
-const inTest = (body, before = "") =>
+const inTest = (body: string, before = "") =>
 	`${before}\nit("works", async () => { ${body} });`;
 
-const absent = (code) => ({ code, errors: [{ messageId: "absence" }] });
+const absent = (code: string) => ({ code, errors: [{ messageId: "absence" }] });
 
 tester.run("no-wait-for-absence", rule, {
 	valid: [

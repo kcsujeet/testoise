@@ -1,10 +1,10 @@
-import rule from "../rules/no-real-sleep.js";
+import rule from "../../src/lint/rules/no-real-sleep.js";
 import { tester } from "./tester.js";
 
-const inTest = (body, before = "") =>
+const inTest = (body: string, before = "") =>
 	`${before}\nit("works", async () => { ${body} });`;
 
-const sleeps = (code, ms, options) => ({
+const sleeps = (code: string, ms: number, options?: object) => ({
 	code,
 	options: options ? [options] : [],
 	errors: [{ messageId: "sleep", data: { ms: String(ms) } }],

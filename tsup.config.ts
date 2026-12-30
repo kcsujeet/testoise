@@ -1,7 +1,13 @@
 import { defineConfig } from "tsup";
 
 export default defineConfig({
-	entry: ["src/bun.ts", "src/vitest.ts", "src/jest.ts", "src/core.ts"],
+	entry: [
+		"src/bun.ts",
+		"src/vitest.ts",
+		"src/jest.ts",
+		"src/core.ts",
+		"src/lint/index.ts",
+	],
 	format: ["esm"],
 	dts: true,
 	splitting: true,

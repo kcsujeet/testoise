@@ -1,7 +1,17 @@
-import { calleePath, clockTracker, isFunction, waitTimeout } from "../ast.js";
+import type { Rule } from "eslint";
+import type * as ESTree from "estree";
+import {
+	calleePath,
+	clockTracker,
+	isFunction,
+	type Node,
+	waitTimeout,
+} from "../ast.js";
+
+type Options = { minimum?: number };
 
 /** The awaited call in `x()`, `() => x()` and `async () => { await x(); }`. */
-function unwrap(node) {
+function unwrap(node: Node | null | undefined): Node | undefined {
 	if (isFunction(node)) {
 		const statements =
 			node.body.type === "BlockStatement" ? node.body.body : [node.body];
@@ -13,10 +23,10 @@ function unwrap(node) {
 	if (node?.type === "ReturnStatement" || node?.type === "AwaitExpression") {
 		return unwrap(node.argument);
 	}
-	return node;
+	return node ?? undefined;
 }
 
-export default {
+const rule: Rule.RuleModule = {
 	meta: {
 		type: "suggestion",
 		docs: { description: "Disallow waiting for something that never appears" },
@@ -34,23 +44,28 @@ export default {
 		defaultOptions: [{ minimum: 50 }],
 	},
 	create(context) {
-		const { minimum = 50 } = context.options[0] ?? {};
+		const { minimum = 50 } = (context.options[0] as Options | undefined) ?? {};
 		const clock = clockTracker();
-		const waits = [];
+		const waits: Node[] = [];
 
 		return {
-			CallExpression: clock.visit,
-			"MemberExpression[property.name='rejects']"({ object }) {
+			CallExpression(node) {
+				clock.visit(node);
+			},
+			"MemberExpression[property.name='rejects']"({
+				object,
+			}: ESTree.MemberExpression) {
 				if (
 					object.type !== "CallExpression" ||
 					calleePath(object.callee)[0] !== "expect"
 				) {
 					return;
 				}
-				if (
-					waitTimeout(context.sourceCode, unwrap(object.arguments[0])) >=
-					minimum
-				) {
+				const timeout = waitTimeout(
+					context.sourceCode,
+					unwrap(object.arguments[0]),
+				);
+				if (timeout !== undefined && timeout >= minimum) {
 					waits.push(object);
 				}
 			},
@@ -64,3 +79,5 @@ export default {
 		};
 	},
 };
+
+export default rule;

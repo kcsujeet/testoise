@@ -1,24 +1,31 @@
+import type { Rule } from "eslint";
+import type * as ESTree from "estree";
 import {
 	blockKind,
 	calleePath,
+	type FunctionNode,
 	findVariable,
 	isFunction,
 	isQuery,
 	localFunction,
+	type Node,
+	parentOf,
 	walk,
 } from "../ast.js";
+
+type Options = { minimum?: number };
 
 /** Calls that only look at the screen or at a value. */
 const LOOKS =
 	/^(within|waitFor|querySelector(All)?|closest|matches|contains|getAttribute|hasAttribute|getComputedStyle|getPropertyValue|getElementById|getElementsBy\w+|toString|trim|toLowerCase|toUpperCase|includes|startsWith|endsWith|split|join|slice|at|map|filter|find|some|every|forEach|keys|values|entries|from|String|Number|Boolean)$/;
 
-const WRITES = new Set([
+const WRITES = new Set<Node["type"]>([
 	"AssignmentExpression",
 	"UpdateExpression",
 	"NewExpression",
 ]);
 
-export default {
+const rule: Rule.RuleModule = {
 	meta: {
 		type: "suggestion",
 		docs: {
@@ -38,18 +45,18 @@ export default {
 		defaultOptions: [{ minimum: 3 }],
 	},
 	create(context) {
-		const { minimum = 3 } = context.options[0] ?? {};
+		const { minimum = 3 } = (context.options[0] as Options | undefined) ?? {};
 		const { sourceCode } = context;
-		const drawn = new Set();
+		const visiting = new Set<FunctionNode>();
 
-		const nodes = (node) => [...walk(sourceCode, node)];
-		const words = (node) =>
+		const nodes = (node: Node) => [...walk(sourceCode, node)];
+		const words = (node: Node) =>
 			sourceCode
 				.getTokens(node)
 				.map((token) => token.value)
 				.join(" ");
 
-		function draws(node) {
+		function draws(node: Node): boolean {
 			if (node.type !== "CallExpression" || node.callee.type !== "Identifier") {
 				return false;
 			}
@@ -57,16 +64,16 @@ export default {
 				return true;
 			}
 			const fn = localFunction(sourceCode, node.callee);
-			if (!fn || drawn.has(fn)) {
+			if (!fn || visiting.has(fn)) {
 				return false;
 			}
-			drawn.add(fn);
+			visiting.add(fn);
 			const result = nodes(fn.body).some(draws);
-			drawn.delete(fn);
+			visiting.delete(fn);
 			return result;
 		}
 
-		const onlyLooks = (statement) =>
+		const onlyLooks = (statement: Node) =>
 			nodes(statement).every((node) => {
 				if (
 					WRITES.has(node.type) ||
@@ -78,98 +85,104 @@ export default {
 					return true;
 				}
 				const path = calleePath(node.callee);
-				return (
-					path[0] === "expect" ||
-					isQuery(path.at(-1)) ||
-					LOOKS.test(path.at(-1))
-				);
+				const name = path.at(-1) ?? "";
+				return path[0] === "expect" || isQuery(name) || LOOKS.test(name);
 			});
 
 		/** A counter, say, gives each test a different value under the same name. */
-		const isSteady = (node) =>
+		const isSteady = (node: Node) =>
 			nodes(node)
 				.filter((child) => child.type === "Identifier")
 				.flatMap((child) => findVariable(sourceCode, child)?.references ?? [])
 				.filter((reference) => reference.isWrite())
-				.every(({ identifier: { parent } }) =>
-					parent.type === "AssignmentExpression"
-						? parent.operator === "="
-						: parent.type !== "UpdateExpression",
-				);
+				.every(({ identifier }) => {
+					const write = parentOf(identifier as Node);
+					return write?.type === "AssignmentExpression"
+						? write.operator === "="
+						: write?.type !== "UpdateExpression";
+				});
 
 		/** What a test does up to its render, as text. Undefined when it does more than look. */
-		function setUp(fn, drawnInHook) {
+		function setUp(fn: FunctionNode, drawnInHook: boolean) {
 			const statements = fn.body.type === "BlockStatement" ? fn.body.body : [];
-			const at = statements.findIndex((statement) =>
-				nodes(statement).some(draws),
-			);
-			if (at === -1) {
+			const at = statements.findIndex((each: Node) => nodes(each).some(draws));
+			const statement = statements[at];
+			if (!statement) {
 				return drawnInHook &&
 					statements.length > 0 &&
 					statements.every(onlyLooks)
 					? "in a hook"
 					: undefined;
 			}
-			const statement = statements[at];
-			const value =
-				statement.type === "VariableDeclaration"
-					? statement.declarations[0].init
-					: statement.expression;
-			const call = value?.type === "AwaitExpression" ? value.argument : value;
-			const before = statements.slice(0, at);
-			if (
-				!call ||
-				!draws(call) ||
-				!statements.slice(at + 1).every(onlyLooks) ||
-				![...before, call].every(isSteady)
-			) {
+			let call: Node | null | undefined;
+			if (statement.type === "VariableDeclaration") {
+				call = statement.declarations[0]?.init;
+			} else if (statement.type === "ExpressionStatement") {
+				call = statement.expression;
+			}
+			if (call?.type === "AwaitExpression") {
+				call = call.argument;
+			}
+			if (!call || !draws(call)) {
 				return undefined;
 			}
-			return [...before, call].map(words).join("\n");
+			const steps = [...statements.slice(0, at), call];
+			return statements.slice(at + 1).every(onlyLooks) && steps.every(isSteady)
+				? steps.map(words).join("\n")
+				: undefined;
 		}
 
-		function checkBlock(body, drawnOutside) {
-			const calls = body
-				.map((statement) => statement.expression)
-				.filter((expression) => blockKind(expression));
-			const callback = (call) => call.arguments.find(isFunction);
+		function checkBlock(body: Node[], drawnOutside: boolean) {
+			const blocks = body.flatMap((statement) => {
+				const call =
+					statement.type === "ExpressionStatement"
+						? statement.expression
+						: undefined;
+				const kind = blockKind(call);
+				const fn =
+					call?.type === "CallExpression"
+						? (call.arguments as Node[]).find(isFunction)
+						: undefined;
+				return kind && fn && call?.type === "CallExpression"
+					? [{ kind, fn, callee: call.callee, line: call.loc?.start.line }]
+					: [];
+			});
 			const drawnInHook =
 				drawnOutside ||
-				calls.some(
-					(call) =>
-						calleePath(call.callee).at(-1) === "beforeEach" &&
-						nodes(callback(call).body).some(draws),
+				blocks.some(
+					({ callee, fn }) =>
+						calleePath(callee).at(-1) === "beforeEach" &&
+						nodes(fn.body).some(draws),
 				);
 
-			const groups = new Map();
-			for (const call of calls) {
-				const fn = callback(call);
-				if (
-					blockKind(call) === "describe" &&
-					fn.body.type === "BlockStatement"
-				) {
+			const groups = new Map<string, typeof blocks>();
+			for (const block of blocks) {
+				const { kind, fn, callee } = block;
+				if (kind === "describe" && fn.body.type === "BlockStatement") {
 					checkBlock(fn.body.body, drawnInHook);
 				}
+				// `it.skip` and `it.each` are left alone.
 				if (
-					blockKind(call) !== "test" ||
-					call.callee.type !== "Identifier" ||
+					kind !== "test" ||
+					callee.type !== "Identifier" ||
 					fn.params.length > 0
 				) {
 					continue;
 				}
 				const key = setUp(fn, drawnInHook);
 				if (key !== undefined) {
-					groups.set(key, [...(groups.get(key) ?? []), call]);
+					groups.set(key, [...(groups.get(key) ?? []), block]);
 				}
 			}
 			for (const group of groups.values()) {
-				if (group.length >= minimum) {
+				const [first] = group;
+				if (first && group.length >= minimum) {
 					context.report({
-						node: group[0].callee,
+						node: first.callee,
 						messageId: "repeated",
 						data: {
 							count: String(group.length),
-							lines: group.map((call) => call.loc.start.line).join(", "),
+							lines: group.map(({ line }) => line).join(", "),
 						},
 					});
 				}
@@ -177,9 +190,11 @@ export default {
 		}
 
 		return {
-			"Program:exit"(program) {
+			"Program:exit"(program: ESTree.Program) {
 				checkBlock(program.body, false);
 			},
 		};
 	},
 };
+
+export default rule;
