@@ -18,6 +18,7 @@ import {
 	type Hook,
 	real,
 	state,
+	turnAlways,
 	turnOnly,
 	vitestMatchers,
 } from "./bun-test";
@@ -116,7 +117,7 @@ const call = (fn: Fn, ms: number, turn = false) =>
 					held: (() => void) | null = null;
 				const over = () => {
 					if (early) return void (held = over);
-					if (own) owed = !waited;
+					if (own) owed = turnAlways || !waited;
 					end();
 				};
 				if (r?.then) r.then(over, (e: any) => end(e ?? new Error("rejected")));

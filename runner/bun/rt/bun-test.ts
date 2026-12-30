@@ -125,8 +125,10 @@ globalThis.setImmediate = Object.assign(
 globalThis.clearImmediate = ((handle: any) => {
 	for (; handle; handle = handle.again) cancel(handle);
 }) as any;
+// Jest turns the loop after every test, and what waits for a turn runs in it.
+export const turnAlways = !!restoreJest;
 export const turnOnly = (done: () => void) => {
-	holding = true;
+	holding = !turnAlways;
 	real.setImmediate(() => {
 		holding = false;
 		done();
