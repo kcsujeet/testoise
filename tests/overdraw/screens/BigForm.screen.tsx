@@ -28,6 +28,17 @@ describe("BigForm", () => {
 		expect(screen.getByText("total 1")).toBeTruthy();
 	});
 
+	it("holds the mouse on a row, found without screen", () => {
+		const { getByText } = render(<BigForm />);
+		fireEvent.mouseDown(getByText("row 3"));
+		expect(getByText("total 1")).toBeTruthy();
+	});
+
+	it("compares the price with a row", () => {
+		const { getByText } = render(<BigForm />);
+		expect(getByText("total 1")).not.toBe(getByText("row 3"));
+	});
+
 	it("is about something that is not on the page", () => {
 		render(<BigForm />);
 		screen.getByText("total 1");

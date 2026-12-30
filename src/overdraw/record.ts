@@ -91,12 +91,13 @@ export class Recording {
 		this.common = split === -1 ? common : common.slice(0, split);
 	}
 
-	/** The value of an assertion. */
-	assert(value: unknown) {
+	/** The value of an assertion, and what it is compared to. */
+	assert(value: unknown, others: unknown[]) {
 		const list = listOf(value);
 		if (!(list?.length ? list.every(isElement) : isElement(value)))
 			this.onlyElements = false;
 		this.look(value);
+		for (const other of others) this.look(other);
 	}
 
 	/** Reads what is on the page. Called before it goes, and when the test ends. */
@@ -117,6 +118,7 @@ export class Recording {
 					part.size <= this.drew * SHARE &&
 					part.file?.startsWith(join(root, sep)) &&
 					isApp(part.file, root) &&
+					part.file !== file &&
 					part.name !== subjectOf(file),
 			);
 		return {

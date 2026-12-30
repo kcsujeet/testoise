@@ -33,7 +33,9 @@ export const start = (to: string) => {
 
 	return (runner: Runner, screen: Record<string, unknown> | undefined) => {
 		const { expect } = runner;
-		const wrapMatchers = watchExpect(runner, (value) => now.assert(value));
+		const wrapMatchers = watchExpect(runner, (value, others) =>
+			now.assert(value, others),
+		);
 		const look = (value: unknown) => now.look(value);
 		watchEvents(look);
 		if (screen) watchScreen(screen, look);

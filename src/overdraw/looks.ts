@@ -13,10 +13,10 @@ export interface Chai {
 
 const MATCHER = /^to[A-Z]/;
 
-/** Calls `saw` with the value of each assertion. The returned function has to run before each test: setup files add matchers. */
+/** Calls `saw` with the value of each assertion, and with what it is compared to. The returned function has to run before each test: setup files add matchers. */
 export const watchExpect = (
 	runner: { expect: Expect; chai?: Chai },
-	saw: (value: unknown) => void,
+	saw: (value: unknown, others: unknown[]) => void,
 ): (() => void) => {
 	const done = new WeakSet<object>();
 	let inside = false;
@@ -24,12 +24,13 @@ export const watchExpect = (
 	const wrap = (
 		matcher: Fn,
 		valueIn: (self: unknown, args: unknown[]) => unknown,
+		first: number,
 	) => {
 		const wrapped: Fn = function (...args) {
 			if (inside) return Reflect.apply(matcher, this, args);
 			inside = true;
 			try {
-				saw(valueIn(this, args));
+				saw(valueIn(this, args), args.slice(first));
 				// (Not `matcher.apply`: what `expect.extend` adds in Bun does not have it.)
 				return Reflect.apply(matcher, this, args);
 			} finally {
@@ -55,7 +56,11 @@ export const watchExpect = (
 			const found = Object.getOwnPropertyDescriptor(matchers, name);
 			if (typeof found?.value !== "function" || done.has(found.value)) continue;
 			if (all || MATCHER.test(name))
-				(matchers as Record<string, Fn>)[name] = wrap(found.value, valueIn);
+				(matchers as Record<string, Fn>)[name] = wrap(
+					found.value,
+					valueIn,
+					all ? 1 : 0,
+				);
 		}
 	};
 
@@ -114,14 +119,27 @@ export const watchScreen = (
 	}
 };
 
-/** Calls `saw` with the element each event goes to. */
+/** Calls `saw` with the element each event goes to. (Not focus: a dialog takes it by itself when it opens.) */
 export const watchEvents = (saw: (value: unknown) => void) => {
 	for (const type of [
 		"click",
+		"dblclick",
+		"contextmenu",
+		"mousedown",
+		"mouseup",
 		"mouseover",
+		"pointerdown",
+		"touchstart",
+		"wheel",
+		"scroll",
 		"input",
 		"change",
 		"keydown",
+		"keyup",
+		"paste",
+		"dragstart",
+		"dragover",
+		"drop",
 		"submit",
 	])
 		document.addEventListener(type, (event) => saw(event.target), true);

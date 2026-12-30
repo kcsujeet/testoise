@@ -105,11 +105,12 @@ A test is named when all of this is true:
 - everything it looked at is inside one component of your own, which drew at most half of them;
 - every assertion is about elements on the page. A test that checks a request, a mock, or that something is missing may need the rest of the screen.
 
-A test looks at an element when it passes it to `expect`, finds it with `screen`, or clicks, hovers or types in it.
+A test looks at an element when it passes it to `expect`, compares something with it, finds it with `screen`, or clicks, presses, hovers, drags or types in it.
 
 ## Limits
 
 - **React only**, for now.
+- **Some tests it should name are left out**: those that check only a text (`expect(el.textContent)`), a callback, or that something is missing. They still count in the totals.
 - **An element found with `within(...)` or what `render` returns** counts only once the test asserts on it or uses it.
 - **A turborepo** passes only the variables it knows to your tests: add `OVERDRAW` to `globalPassThroughEnv`. A run that comes from a cache runs no tests, so there is nothing to report.
 - **A component written in a file outside the folder the tests run in** is not named, though it is counted.
