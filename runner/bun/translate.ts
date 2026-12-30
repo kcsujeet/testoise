@@ -3,7 +3,7 @@
 // factories, as a bundle would reach it. The modules most test files load are compiled ahead; the rest are read from disk.
 import { createRequire, isBuiltin } from "node:module";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { basename, dirname, resolve } from "node:path";
+import { basename, dirname, extname, resolve } from "node:path";
 
 type Module = {
 	id: number;
@@ -117,6 +117,17 @@ const compiles = (code: string) => {
 	}
 };
 
+export const parses = (src: string, path: string) => {
+	try {
+		new Bun.Transpiler({
+			loader: extname(path).slice(1).replace(/^[mc]/, "") as any,
+		}).transformSync(src);
+		return true;
+	} catch {
+		return false;
+	}
+};
+
 export const translate = async (
 	cwd: string,
 	o: {
@@ -146,7 +157,8 @@ export const translate = async (
 	const modules: Module[] = [],
 		ids = new Map<string, number>(),
 		queue: Module[] = [],
-		waits = new Set<string>(); // modules with `await` at their top
+		waits = new Set<string>(), // modules with `await` at their top
+		broken = new Map<Module, string>(); // source files that do not parse -> what the build said of them
 	const idOf = (ns: string, path: string) => {
 		const key = ns + "\0" + path;
 		let id = ids.get(key);
@@ -303,6 +315,8 @@ export const translate = async (
 
 	const starts = [...o.entries, ...o.setups.flat(), o.run].map((p) => idOf("file", p)),
 		tests = o.files.map((p) => idOf("file", p));
+	const said = (x: any) =>
+		String(x).split("\n")[0] + (x.position ? ` in ${x.position.file}:${x.position.line}: ${x.position.lineText?.slice(0, 120)}` : "");
 	// (What the builder holds at once. Larger batches are no faster.)
 	const BATCH = 200;
 	while (queue.length) {
@@ -320,15 +334,22 @@ export const translate = async (
 					again = true;
 				}
 			}
+			// A source file that does not parse must not stop the build: the launcher would give the whole suite to
+			// `bun test`. It is left out, and only the test files that load it are `bun test`'s.
+			for (const x of errors) {
+				const file = x.position?.file?.replace(/^[\w-]+:(wrap:)?/, "");
+				const m = batch.find((m) => m.ns === "file" && file && resolve(cwd, file) === m.path);
+				if (!m || broken.has(m) || parses(readFileSync(m.path, "utf8"), m.path)) continue;
+				broken.set(m, said(x));
+				m.code = `throw new SyntaxError(${JSON.stringify(said(x))});`;
+				m.done = true;
+				again = true;
+			}
 			if (again) {
-				queue.unshift(...batch);
+				queue.unshift(...batch.filter((m) => !m.done));
 				continue;
 			}
-			throw new Error(
-				errors
-					.map((x: any) => String(x).split("\n")[0] + (x.position ? ` in ${x.position.file}:${x.position.line}: ${x.position.lineText?.slice(0, 120)}` : ""))
-					.join("\n"),
-			);
+			throw new Error(errors.map(said).join("\n"));
 		}
 		const of = new Map<string, string>();
 		for (const [out, x] of Object.entries<any>(r.metafile.outputs))
@@ -363,8 +384,20 @@ export const translate = async (
 				}
 		}
 	};
+	// (The wrapper of a mocked file that does not parse throws as well, see build.ts.)
+	for (const m of modules) {
+		const path = m.path.replace(/^wrap:/, "");
+		if (m.ns === "mockable" && /\.[mc]?[jt]sx?$/.test(path) && !parses(readFileSync(path, "utf8"), path))
+			broken.set(m, `${path} does not parse`);
+	}
 	walk(starts, o.files.length + 1);
-	for (const t of tests) walk([t], 1);
+	// (Without what the program starts with there is no program.)
+	for (const [m, message] of broken) if (reach[m.id]) throw new Error(message);
+	const theirs: string[] = [];
+	tests.forEach((t, i) => {
+		walk([t], 1);
+		if ([...broken.keys()].some((m) => seen[m.id] === round)) theirs.push(o.files[i]!);
+	});
 	// A compiled program's built-ins can be replaced only where its own code is seen to assign them: those assigned by
 	// code that is read from disk are assigned here too, in a function nothing calls.
 	const builtins = new Set(Object.getOwnPropertyNames(globalThis));
@@ -489,5 +522,5 @@ export const translate = async (
 		process.stderr.write(
 			`translated ${modules.length} modules; ${core.size} (${(bytes / 1e6).toFixed(1)} MB) of them compiled ahead, ${waits.size} that await at their top\n`,
 		);
-	return { inputs: modules.map((m) => m.path) };
+	return { inputs: modules.map((m) => m.path), theirs };
 };

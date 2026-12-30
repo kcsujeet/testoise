@@ -221,8 +221,6 @@ const before = (name: string): Record<string, string> => {
 const always = before("theirs.json"),
 	once = before("once.json");
 for (const f of all) if (always[f] === content(f)) stock.add(f);
-const mine = files.filter((f) => !stock.has(f)),
-	theirs = files.filter((f) => stock.has(f));
 const changers = new Set<string>(
 	(() => {
 		try {
@@ -233,10 +231,13 @@ const changers = new Set<string>(
 	})(),
 );
 // (--bail counts failures file after file: one copy, in the order of the files.)
-if (flags.bail && (theirs.length || mine.some((f) => changers.has(f))))
-	await hand(
-		"--bail with a file that needs `bun test` or runs uncompiled is not supported",
-	);
+const bail = async () => {
+	if (flags.bail && files.some((f) => stock.has(f) || changers.has(f)))
+		await hand(
+			"--bail with a file that needs `bun test` or runs uncompiled is not supported",
+		);
+};
+await bail(); // (before anything is built)
 // The program is built anew when anything it was made of has changed: its sources, the list of test files, the settings,
 // Bun itself. Of a folder, what it holds that an import could find: a new a.ts wins over a/index.ts.
 const holds = (dir: string) =>
@@ -334,7 +335,8 @@ const build = async (free: () => void) => {
 		free();
 		await hand(`the program could not be built (${said.slice(0, 200)})`);
 	}
-	const b: { mocked: number; inputs: string[] } = JSON.parse(said);
+	const b: { mocked: number; inputs: string[]; theirs: string[] } =
+		JSON.parse(said);
 	// (After the builder has ended: what it held is free by now.)
 	const compiler = Bun.spawn(
 		[
@@ -396,6 +398,7 @@ const build = async (free: () => void) => {
 			bun,
 			tests: inputs,
 			files: compiled,
+			theirs: b.theirs,
 			paths,
 			stamp: stamp(paths),
 		}),
@@ -414,6 +417,14 @@ if (stale()) {
 	held.free();
 }
 if (!files.length) await hand("no test file matches");
+// (The files that load a source file that does not parse, as the build found them.)
+const unparsed = new Set<string>(
+	JSON.parse(readFileSync(out + "/inputs.json", "utf8")).theirs,
+);
+for (const f of unparsed) stock.add(f);
+await bail();
+const mine = files.filter((f) => !stock.has(f)),
+	theirs = files.filter((f) => stock.has(f));
 const passed = argv.filter(
 	(a, i) =>
 		!filterAt.has(i) &&
@@ -906,7 +917,9 @@ if (shots && !snap.added && !snap.failed)
 	s += ` ${shots} snapshots, ${sum.calls} expect() calls\n`;
 else if (sum.calls) s += ` ${sum.calls} expect() calls\n`;
 s += `Ran ${total} test${total === 1 ? "" : "s"} across ${n} file${n === 1 ? "" : "s"}. ${time}\n`;
-const theirsNow = files.filter((f) => stock.has(f) || forGood.has(f)).length;
+const theirsNow = files.filter(
+	(f) => (stock.has(f) && !unparsed.has(f)) || forGood.has(f),
+).length;
 if (theirsNow)
 	s += `testoise: ${theirsNow} of these file${n === 1 ? "" : "s"} ${theirsNow === 1 ? "is" : "are"} run by \`bun test\` for good.\n`;
 write(2, s);

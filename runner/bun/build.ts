@@ -4,7 +4,7 @@ import { maskTemplates, useBabel } from "../core/pure";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { edit } from "../../src/dom/edits.ts";
-import { translate } from "./translate";
+import { parses, translate } from "./translate";
 
 const here = import.meta.dir,
 	testoise = resolve(here, "../..");
@@ -85,16 +85,6 @@ const manualMocks = (cwd: string) => {
 
 // The wrapper of a mocked ES module is CommonJS. An importer the bundler takes for Node's kind (`"type": "module"`,
 // `.mjs`) would take the wrapper itself for its default export: its `__toESM` is told the module is an ES one.
-const parses = (src: string, path: string) => {
-	try {
-		new Bun.Transpiler({
-			loader: extname(path).slice(1).replace(/^[mc]/, "") as any,
-		}).transformSync(src);
-		return true;
-	} catch {
-		return false;
-	}
-};
 // A rewrite of a name that leads nowhere leaves the text as it is: it may be inside a string.
 const kept =
 	(to: (...m: string[]) => string) =>
@@ -464,7 +454,7 @@ export const build = async (
 		reactCompiler?: boolean | string;
 		conditions?: string[];
 	},
-): Promise<{ mocked: number; inputs: string[] }> => {
+): Promise<{ mocked: number; inputs: string[]; theirs: string[] }> => {
 	mkdirSync(out, { recursive: true });
 	const mocked = new Map<string, boolean>(); // module path -> mocked without a factory somewhere
 	const keys = new Map<string, Set<string>>(); // what the factories of a module no loader reads give it
@@ -666,6 +656,12 @@ export const build = async (
 								byHand = manual.beside.get(path) ?? manual.packages.get(path);
 							const src = code ? readFileSync(path, "utf8") : "",
 								esm = !code || ESM.test(src);
+							// (`bun test` fails a file that imports a module that does not parse, mocked or not.)
+							if (code && !parses(src, path))
+								return {
+									loader: "js",
+									contents: `throw new SyntaxError(${JSON.stringify(path + " does not parse")})`,
+								};
 							// (`open`: some of its names come from a CommonJS module, and the run adds them.)
 							let open = false;
 							const all = () => [
@@ -846,7 +842,7 @@ export const startTestoiseDom = (options) => start({ ...options, speedEdits: fal
 			},
 		...plugins,
 	];
-	const { inputs: loadedFiles } = await translate(cwd, {
+	const { inputs: loadedFiles, theirs } = await translate(cwd, {
 		out,
 		options,
 		plugins: testoisePlugins,
@@ -864,7 +860,7 @@ export const startTestoiseDom = (options) => start({ ...options, speedEdits: fal
 	const inputs = loadedFiles
 		.map((p) => resolve(cwd, p.replace(/^wrap:/, "")))
 		.filter((p) => !p.startsWith(out) && existsSync(p));
-	return { mocked: mocked.size, inputs };
+	return { mocked: mocked.size, inputs, theirs };
 };
 
 // Run by cli.ts: what to build comes on stdin, what came of it goes to stdout.
