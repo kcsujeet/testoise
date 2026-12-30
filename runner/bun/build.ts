@@ -894,6 +894,7 @@ export const startTestoiseDom = (options) => start({ ...options, speedEdits: fal
 	const { inputs: loadedFiles, theirs } = await translate(cwd, {
 		out,
 		options,
+		named: jest,
 		plugins: testoisePlugins,
 		entries: loaded,
 		files,
