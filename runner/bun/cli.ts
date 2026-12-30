@@ -438,6 +438,8 @@ const passed = argv.filter(
 // What `bun test` ran of each file, from the report it writes (not asked for when the run has a reporter of its own).
 let reports = 0;
 const reporting = !passed.some((a) => a.startsWith("--reporter"));
+// What the runner runs, its program and the `bun test` it starts itself, has zero timers that wait turns (dom/clock.ts).
+const TURNS = { TESTOISE_TURN_TIMERS: "1" };
 const bunTest = async (
 	setup: number,
 	args: string[],
@@ -459,7 +461,14 @@ const bunTest = async (
 			...passed,
 			...list.map((f) => "./" + f.slice(cwd.length + 1)),
 		],
-		{ cwd, stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout },
+		{
+			cwd,
+			env: { ...process.env, ...TURNS },
+			stdin: "ignore",
+			stdout: "pipe",
+			stderr: "pipe",
+			timeout,
+		},
 	);
 	const [o, e, exit] = await Promise.all([
 		new Response(p.stdout).text(),
@@ -503,6 +512,7 @@ const rewind = process.env.TESTOISE_REWIND ?? library();
 const env: any = {
 	NODE_ENV: "test",
 	...process.env,
+	...TURNS,
 	NODE_ENV_SET: "1",
 	BUN_JSC_useConcurrentGC: "0",
 	BUN_JSC_numberOfGCMarkers: "1",

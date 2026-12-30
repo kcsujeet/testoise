@@ -817,7 +817,12 @@ const paint = () => {
 	// With no row to fall into, it is a short timer like any other: behind what is due before it, and over after a third
 	// of its time or once there is nothing else to do. Not at the next turn: a runner may take one between a test and
 	// its hooks, and on jsdom no frame is that close.
-	if (left > 1 && g.__idle?.()) return void later(paint, Math.ceil(left));
+	// (testoise runner takes no turn there: only a longer timer that is due first goes before the frame.)
+	if (g.__turnTimers) {
+		if (!g.__queuedBefore?.(Infinity) && g.__dueBy?.(due))
+			return void later(paint, left);
+	} else if (left > 1 && g.__idle?.())
+		return void later(paint, Math.ceil(left));
 	// The clock comes along, so that what is asked for next is counted from this frame.
 	if (left > 0) g.__skip?.(left);
 	const all = asked;

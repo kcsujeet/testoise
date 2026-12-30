@@ -1,7 +1,8 @@
 // Timers that never make anyone sit idle.
-// A zero timer waits N turns of the event loop, in the order asked, so finished work settles first. Under Bun it is the
-// runtime's own instead: there a project's work takes real time between turns (an `import()` that loads, a
-// `setImmediate` loop), and a timer that comes after two turns runs in the middle of it.
+// A zero timer waits N turns of the event loop, in the order asked, so finished work settles first. Under `bun test` it
+// is the runtime's own instead: there a project's work takes real time between turns (an `import()` that loads, a
+// `setImmediate` loop), and a timer that comes after two turns runs in the middle of it. Under testoise runner it waits
+// turns again (`g.__turnTimers`): its program has a project compiled in, and a zero timer of 1 ms costs CPU there.
 // A longer one waits its time while there is work; once nothing has been left to do for QUIET turns the clock jumps to the next one.
 // A short wait (a frame, a 20 ms buffer) is over after a third of its time even while there is work: the work itself is about
 // three times faster than on jsdom, and what ended inside a test there must not spill into the next one here.
@@ -27,7 +28,7 @@ const start = () => {
 			pumping = false,
 			n = 1e9;
 		const byId = new Map<number, any>();
-		const own = !!g.Bun;
+		const own = !!g.Bun && !g.__turnTimers;
 		const ready = (h: any) => real() - h.at >= 1; // a real zero timer is due after 1 ms, however few turns that was
 		// Node runs what `setImmediate` asked for first, and React does its work there: a zero timer waits for that too.
 		let asked = 0,
@@ -274,6 +275,9 @@ const start = () => {
 		};
 		// Is this clock running, with no zero timer waiting on it?
 		g.__idle = () => !g.__fakeClock && !q.some((h) => h.f);
+		// Is a longer timer due by this time of the page?
+		g.__dueBy = (t: number) =>
+			!g.__fakeClock && late.length > 0 && late[0]!.due <= t;
 		// Moves the clock on, for a frame that comes early.
 		g.__skip = (ms: number) => {
 			if (g.__fakeClock || g.__realTime || spent + ms > MOST) return;

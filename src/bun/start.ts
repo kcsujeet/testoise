@@ -76,6 +76,8 @@ export const startTestoiseDom = (options: PageOptions = {}) => {
 	Object.assign(g, {
 		performance,
 		__nodeToo: true,
+		// Set by testoise runner, for its program and for the `bun test` it starts itself (dom/clock.ts).
+		__turnTimers: !!process.env.TESTOISE_TURN_TIMERS,
 		// `bun test --aot` forbids changes to the language's own objects. It runs without a JIT, which gives this number.
 		__fixedLanguage: numberOfDFGCompiles(() => {}) === 1_000_000,
 		__url: options.url ?? "http://localhost:3000/",
