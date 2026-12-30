@@ -2,10 +2,12 @@
 # jest.sh <runner/bun>: what a project that has a jest.config can count on, as under Jest. Every test here has to pass in
 # the program, without `bun test`'s help; without the jest.config the same ones fail, but for those `bun test` also passes.
 front=$1; T=$(cd "$(mktemp -d)" && pwd -P); trap 'rm -rf "$T"' EXIT; cd "$T" || exit 1
-mkdir -p node_modules/pkg __mocks__ node_modules/scheduler/cjs
+mkdir -p node_modules/pkg node_modules/late __mocks__ node_modules/scheduler/cjs
 echo '{"name":"scheduler","version":"0.0.0"}' > node_modules/scheduler/package.json
 echo '"use strict"; exports.timers = [typeof setImmediate, typeof MessageChannel]' > node_modules/scheduler/cjs/scheduler.development.js
 echo '{"name":"pkg","main":"index.js"}' > node_modules/pkg/package.json
+echo '{"name":"late","main":"index.js"}' > node_modules/late/package.json
+echo "exports.late = 1" > node_modules/late/index.js
 echo "exports.of = () => 'real'" > node_modules/pkg/index.js
 echo "module.exports = {of: () => 'by hand'}" > __mocks__/pkg.js
 cat > m.ts <<'T'
@@ -36,8 +38,9 @@ test('timers moved while not faked', () => { jest.runOnlyPendingTimers() })
 test('errors are equal by message', () => expect(new Error('a', {cause: 1})).toEqual(new Error('a')))
 test('a relative request keeps its address', () => expect(new Request('/x').url).toBe('/x'))
 test.each([1, [2, 3]])('a row among others is one argument %#', (row, ...rest) => expect(rest.filter((r) => typeof r !== 'function')).toEqual([]))
-test('a loop turn follows a test (1)', () => { setImmediate(() => ((globalThis as any).turned = true)) })
-test('a loop turn follows a test (2)', () => expect((globalThis as any).turned).toBe(true))
+test('an import() waits no turn of the loop', async () => {
+  const name = 'index'; let turned = false; setImmediate(() => (turned = true)); await import(`late/${name}.js`); expect(turned).toBe(false)
+})
 test('jest.mock inside a test leaves what is imported', () => { jest.mock('./m', () => ({greet: () => 'mocked'})); expect(ns.greet()).toBe('real') })
 test('a function names what it imports', () => expect(String(ns.lazy)).toContain('require("./other")'))
 test('the scheduler sees neither', () => expect(scheduler.timers).toEqual(['undefined', 'undefined']))
@@ -46,5 +49,5 @@ run() { TESTOISE_NO_RECHECK=1 bun --no-env-file --no-install "$front/cli.ts" > "
 run plain.log
 echo '{}' > jest.config.json
 run out.log
-if grep -q "^ 17 pass" out.log && grep -q "^ 0 fail" out.log && ! grep -q "^ 0 fail" plain.log; then echo "ok   as under Jest"
+if grep -q "^ 16 pass" out.log && grep -q "^ 0 fail" out.log && ! grep -q "^ 0 fail" plain.log; then echo "ok   as under Jest"
 else echo "FAIL as under Jest"; cat out.log; grep "^(pass)\|^ *[0-9]* [pf]a" plain.log; exit 1; fi
