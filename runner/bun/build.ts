@@ -62,8 +62,8 @@ const replacers = (cwd: string) => {
 		}
 	return out;
 };
-// A project that still has its Jest config is one moved from Jest: its tests count on two things Jest does and `bun test`
-// does not (see `standing` below, and `spyOn` on a getter in rt/mocks.ts).
+// A project that still has its Jest config is one moved from Jest: its tests count on what Jest does and `bun test`
+// does not (see `standing` and `SCHEDULER` below, rt/jest.ts and rt/mocks.ts).
 export const JEST_CONFIGS = ["js", "ts", "mjs", "cjs", "cts", "json"].map((e) => "jest.config." + e);
 export const fromJest = (cwd: string) => {
 	if (JEST_CONFIGS.some((f) => existsSync(join(cwd, f)))) return true;
