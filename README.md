@@ -99,14 +99,13 @@ Testoise's DOM also works in your own Jest, Vitest or `bun test`.
 
 ```js
 // jest.config.js
-import { withTestoiseDom } from "@ilamy/testoise/jest/config";
-
-export default withTestoiseDom({
-	// your config, as it was
-});
+export default {
+	preset: "@ilamy/testoise/jest/dom",
+	// your config, as it was, without `testEnvironment`
+};
 ```
 
-With `projects`, wrap each project that needs a DOM. An environment of your own stays in use if it builds on `jest-environment-jsdom` or `@jest/environment-jsdom-abstract`. To build on testoise directly, extend `TestEnvironment` from `@ilamy/testoise/jest/environment`.
+With `projects`, give the preset to each project that needs a DOM. An environment of your own has to build on testoise's: extend `TestEnvironment` from `@ilamy/testoise/jest/dom`.
 
 Tested with Jest 30.5. On another version packages load the normal way, which is slower, and a line in the output says so.
 
@@ -114,17 +113,16 @@ Tested with Jest 30.5. On another version packages load the normal way, which is
 
 ```ts
 // vitest.config.ts
-import { withTestoiseDom } from "@ilamy/testoise/vitest/config";
+import { testoiseDom } from "@ilamy/testoise/vitest/dom";
 import { defineConfig } from "vitest/config";
 
-export default defineConfig(
-	withTestoiseDom({
-		// your config, as it was
-	}),
-);
+export default defineConfig({
+	plugins: [testoiseDom()],
+	// your config, as it was
+});
 ```
 
-With `projects`, wrap each project that needs a DOM. The page address (`location.href`) comes from your `environmentOptions.jsdom.url`. Tested with Vitest 4.1 and 5.1.
+With `projects`, add the plugin to each project that needs a DOM. The page address (`location.href`) comes from your `environmentOptions.jsdom.url`. Tested with Vitest 4.1 and 5.1.
 
 One worker now runs many test files (`isolate: false`). Each file still gets a clean DOM and its own copy of your modules; only installed packages stay loaded, and what a test changes on their exports is put back. A setting a test gives a package from the inside (`notifyManager.setScheduler(...)`, say) stays, so set it back in an `afterEach`. In Jest you don't have to: such a package is loaded again for the next file.
 
@@ -133,7 +131,7 @@ One worker now runs many test files (`isolate: false`). Each file still gets a c
 ```toml
 # bunfig.toml
 [test]
-preload = ["@ilamy/testoise/bun/config", "./your-setup.ts"]
+preload = ["@ilamy/testoise/bun/dom", "./your-setup.ts"]
 ```
 
 Then run `bun test --parallel`, or `bun test --isolate` for one process. Without either, Bun runs all files on one DOM, and what one leaves behind the next one finds. `--aot` works too. Tested with Bun 1.5.
@@ -141,7 +139,7 @@ Then run `bun test --parallel`, or `bun test --isolate` for one process. Without
 To choose an address or flip a switch, call it from a preload file of your own instead:
 
 ```ts
-import { startTestoiseDom } from "@ilamy/testoise/bun/start";
+import { startTestoiseDom } from "@ilamy/testoise/bun/dom/start";
 
 startTestoiseDom({ url: "https://example.com/" });
 ```
@@ -151,7 +149,7 @@ startTestoiseDom({ url: "https://example.com/" });
 - **A small DOM.** It has what component tests use and leaves out the rest of a browser.
 - **No sitting out timers.** When a test only waits for a timer, the clock jumps ahead to it.
 - **Packages stay loaded.** In Jest and Vitest, a worker loads React and other installed packages once, not once per test file. Your own modules are still fresh in every file.
-- **Lighter React and Emotion.** Work they do only for profiling and debugging is left out while tests run.
+- **Lighter React and Emotion**, with `speedEdits: true`. Work they do only for profiling and debugging is left out while tests run.
 
 ## Can I trust it?
 
@@ -175,7 +173,7 @@ React's suite is the exception. 32 of its 7,389 tests only pass on the older jsd
 
 ### Switches
 
-Each one turns off a shortcut, except `speedEdits`, which turns one on. In Jest they go in `testEnvironmentOptions`, in Vitest in the second argument (`withTestoiseDom(config, { realTime: true })`), in Bun in `startTestoiseDom`.
+Each one turns off a shortcut, except `speedEdits`, which turns one on. In Jest they go in `testEnvironmentOptions`, in Vitest in the plugin (`testoiseDom({ realTime: true })`), in Bun in `startTestoiseDom`.
 
 | Switch | What it does | When to use it |
 | --- | --- | --- |
