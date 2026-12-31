@@ -5,3 +5,9 @@ dist/
 .DS_Store
 coverage/
 .biome/
+# A package made for a test
+!examples/jest/dom/fixtures/node_modules/
+
+# Compiled on the machine that runs it (runner/native.ts)
+runner/core/*.dylib*
+runner/core/*.so*

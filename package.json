@@ -1,15 +1,16 @@
 {
 	"name": "@ilamy/testoise",
 	"version": "0.2.0",
-	"description": "Lightweight and fully type-safe lazy test variables for Bun, Vitest, Jest, and Node.js. Inspired by RSpec.",
+	"description": "The fastest way to run `bun test` tests, a fast stand-in for jsdom in Bun, Jest and Vitest, and type-safe lazy test variables inspired by RSpec.",
 	"scripts": {
 		"test": "bun run test:core && bun run test:bun && bun run test:vitest && bun run test:jest && bun run test:node",
-		"test:core": "bun test tests/",
-		"test:bun": "bun test examples/bun",
-		"test:vitest": "cd examples/vitest && bun run test",
+		"test:core": "bun test ./tests/",
+		"test:bun": "bun test examples/bun --path-ignore-patterns '**/dom/**' && cd examples && bun --config=bunfig.dom.toml test --isolate",
+		"test:vitest": "cd examples/vitest && bun run test && cd .. && vitest run --root . -c vitest.dom.config.ts && vitest run --root . -c vitest.leftovers.config.ts",
 		"test:jest": "cd examples/jest && bun run test",
 		"test:node": "node --import tsx --import ./examples/node/setup-env.ts --test examples/node/*.test.{ts,tsx}",
-		"build": "tsup",
+		"test:runner": "bun test ./runner/tests/ && bash runner/tests/bun/run.sh",
+		"build": "rm -rf dist && tsup",
 		"lint": "biome lint .",
 		"format": "biome format --write .",
 		"check": "biome check --write .",
@@ -24,10 +25,31 @@
 	"type": "module",
 	"files": [
 		"dist",
+		"src",
+		"runner",
+		"!runner/tests",
+		"!runner/core/*.dylib*",
+		"!runner/core/*.so*",
 		"README.md",
 		"LICENSE"
 	],
 	"exports": {
+		"./bun/lazy-vars": {
+			"types": "./dist/bun.d.ts",
+			"import": "./dist/bun.js"
+		},
+		"./vitest/lazy-vars": {
+			"types": "./dist/vitest.d.ts",
+			"import": "./dist/vitest.js"
+		},
+		"./jest/lazy-vars": {
+			"types": "./dist/jest.d.ts",
+			"import": "./dist/jest.js"
+		},
+		"./node/lazy-vars": {
+			"types": "./dist/node.d.ts",
+			"import": "./dist/node.js"
+		},
 		"./bun": {
 			"types": "./dist/bun.d.ts",
 			"import": "./dist/bun.js"
@@ -43,25 +65,71 @@
 		"./node": {
 			"types": "./dist/node.d.ts",
 			"import": "./dist/node.js"
+		},
+		"./jsdom": {
+			"types": "./dist/jsdom.d.ts",
+			"import": "./dist/jsdom.js",
+			"require": "./dist/jsdom.cjs"
+		},
+		"./jest/dom": "./dist/jest/environment.cjs",
+		"./jest/dom/jest-preset": "./dist/jest/preset.cjs",
+		"./vitest/dom": {
+			"types": "./dist/vitest/plugin.d.ts",
+			"default": "./dist/vitest/plugin.js"
+		},
+		"./bun/dom/start": {
+			"types": "./dist/bun/start.d.ts",
+			"import": "./dist/bun/start.js"
+		},
+		"./bun/dom": {
+			"types": "./dist/bun/config.d.ts",
+			"import": "./dist/bun/config.js"
+		},
+		"./lint": {
+			"types": "./dist/lint/index.d.ts",
+			"import": "./dist/lint/index.js"
+		},
+		"./overdraw": {
+			"types": "./dist/overdraw/setup.d.ts",
+			"import": "./dist/overdraw/setup.js",
+			"require": "./dist/overdraw/setup-cjs.cjs"
+		}
+	},
+	"peerDependencies": {
+		"@testing-library/react": "*",
+		"react": ">=18"
+	},
+	"peerDependenciesMeta": {
+		"@testing-library/react": {
+			"optional": true
+		},
+		"react": {
+			"optional": true
 		}
 	},
 	"devDependencies": {
 		"@biomejs/biome": "^2.4.7",
 		"@happy-dom/global-registrator": "^20.8.4",
 		"@jest/globals": "^30.3.0",
+		"@swc/core": "^1.15.18",
+		"@swc/jest": "^0.2.39",
 		"@testing-library/react": "^16.3.2",
 		"@types/bun": "^1.3.10",
+		"@types/estree": "^1.0.11",
 		"@types/node": "^25.5.0",
 		"@types/react": "^19.2.14",
 		"@types/react-dom": "^19.2.3",
+		"@typescript-eslint/parser": "^8",
 		"@vue/test-utils": "^2.4.6",
 		"async_hooks": "^1.0.0",
+		"eslint": "^10",
 		"happy-dom": "^20.8.4",
 		"husky": "^9.1.7",
 		"jest": "^30.3.0",
+		"jest-environment-jsdom": "^30.3.0",
 		"lint-staged": "^16.4.0",
-		"react": "^19.2.4",
-		"react-dom": "^19.2.4",
+		"react": "19.3.1",
+		"react-dom": "19.3.1",
 		"tsup": "^8.5.1",
 		"tsx": "^4.21.0",
 		"typescript": "^5.9.3",
@@ -72,5 +140,13 @@
 		"*.{ts,tsx,js,json}": [
 			"biome check --write --no-errors-on-unmatched"
 		]
+	},
+	"bin": {
+		"testoise": "./runner/testoise.ts",
+		"overdraw": "./dist/overdraw/cli.js"
+	},
+	"dependencies": {
+		"pretty-format": "^27.5.1",
+		"@babel/core": "^7.29.0"
 	}
 }

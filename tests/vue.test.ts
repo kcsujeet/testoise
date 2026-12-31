@@ -1,5 +1,5 @@
-import { mount } from "@vue/test-utils";
 import { describe, expect, it } from "bun:test";
+import { mount } from "@vue/test-utils";
 import { defineComponent, h } from "vue";
 import { def, get } from "../src/bun.js";
 
