@@ -1,11 +1,12 @@
 # testoise: what I tried to make tests 10x faster and lighter
 
-State on 30 December 2026. The figures for the final combined build are not in yet: look for **TODO**.
+State on 30 December 2026.
 
 ## Short answer
 
-- **First runs (every cache empty): I did not reach 10x on time or CPU on any project.** The only 10x on first runs is peak memory with testoise runner: Sentry (recorded as 10.6 to 10.9x on the Mac), and Base UI (8.6 against 0.80 GB on the Mac, 6.7 against 0.53 GB on Linux).
-- **Repeat runs (the built program kept): I did reach 10x**, with my old trial runner: on time, CPU and memory for React Hook Form and React, and on some measures for Base UI and Sentry. That runner is not the testoise runner of today.
+- **First runs (every cache empty): I did not reach 10x on time or CPU on any project.** With the final build, against jsdom: Sentry 3.1x faster and 4.4x less CPU on the Mac, 4.2x and 4.0x on Linux; React Hook Form 2.1x and 1.8x; Base UI 2.1x and 2.9x (both Mac).
+- **Peak memory on first runs did reach 10x** with testoise runner: 11x on Sentry (Mac and Linux), 10x on React Hook Form and Base UI (Mac).
+- **Repeat runs (the built program kept):** testoise runner reaches 10x on React Hook Form (11.5x faster, 11x less CPU and memory on the Mac; 13.6x, 9.8x and 15x on Linux), not on Base UI (4.8x to 7.1x faster) or Sentry (3.6x to 4.4x). My old trial runner had reached 10x on more projects.
 - testoise DOM alone, inside Jest or Vitest, was 1.3x to 7.3x faster and used 1.2x to 5.9x less CPU than jsdom on first runs.
 
 ## Words used here
@@ -26,7 +27,7 @@ State on 30 December 2026. The figures for the final combined build are not in y
 | `fcffeae` | 29 Dec | testoise runner, cheaper build |
 | `adcc537` | 29 Dec | first merge of the runner and DOM work |
 | `c2ff4a6`, `d0811db`, `1d9cab1` | 30 Dec | three separate changes on top of `adcc537`: failures, speed, memory |
-| combined build | 30 Dec | all of the above merged: **figures TODO** |
+| combined build | 30 Dec | all of the above merged, plus the lint rules and `overdraw`; timed at `bf2c29c` |
 
 ## 1. The goal, and where it ended (first runs)
 
@@ -52,8 +53,12 @@ jsdom figures differ between rounds of runs, so each block below keeps its own j
 | testoise runner | Linux | `d30e06d` | 3.3 | 7.5 | 0.22 GB | 0 |
 | | | | | | | |
 | testoise runner, later build | Mac | `fcffeae` | 3.2 | 8.8 | 0.21 GB | 0 |
-| **testoise, combined build** | Mac | **TODO** | TODO | TODO | TODO | TODO |
-| **testoise, combined build** | Linux | **TODO** | TODO | TODO | TODO | TODO |
+| | | | | | | |
+| jsdom (Jest) | Mac | | 5.25 | 14.7 | 2.00 GB | 0 |
+| testoise runner, before the three changes | Mac | `adcc537` | 2.74 | 8.4 | 0.20 GB | 0 |
+| **testoise runner, final build** | Mac | `bf2c29c` | **2.56** | **8.3** | **0.20 GB** | 0 |
+
+The final build was not timed on Linux first runs for this project.
 
 ### Base UI (17,925 tests)
 
@@ -74,8 +79,12 @@ jsdom figures differ between rounds of runs, so each block below keeps its own j
 | | | | | | | |
 | testoise runner, later build | Mac (other work running) | `fcffeae` | 41.3 | 75.2 | 0.79 GB | 0 |
 | testoise runner, later build | Mac (other work running) | `1d9cab1` | 23 | | 0.77 GB | 0 |
-| **testoise, combined build** | Mac | **TODO** | TODO | TODO | TODO | TODO |
-| **testoise, combined build** | Linux | **TODO** | TODO | TODO | TODO | TODO |
+| | | | | | | |
+| jsdom (Vitest) | Mac | | 47.98 | 149 | 7.95 GB | 0 |
+| testoise runner, before the three changes | Mac | `adcc537` | 24.0 | 59 | 0.80 GB | 0 |
+| **testoise runner, final build** | Mac | `bf2c29c` | **22.4** | **52** | **0.77 GB** | 0 |
+
+The final build was not timed on Linux first runs for this project.
 
 ### Sentry's frontend (29,110 tests)
 
@@ -102,8 +111,15 @@ jsdom and testoise DOM in Jest ran the suite in 4 parts, summed, where noted.
 | runner, memory change | Mac | `1d9cab1` | 114 | 379-380 | 0.62-0.64 GB | 205-206 |
 | runner, memory change | Linux | `1d9cab1` | 149-152 | 470-479 | 0.69 GB | 205-206 |
 | runner, failure fixes | Mac | `c2ff4a6` | | | | 6, and 1 file does not load |
-| **testoise, combined build** | Mac | **TODO** | TODO | TODO | TODO | TODO |
-| **testoise, combined build** | Linux | **TODO** | TODO | TODO | TODO | TODO |
+| | | | | | | |
+| jsdom (Jest, 4 runs) | Mac | | 234.0 | 1,102 | 6.86 GB | 1 |
+| testoise runner, before the three changes (3 runs) | Mac | `adcc537` | 100.8 | 342 | 1.22 GB | 206-207 |
+| **testoise runner, final build (4 runs, 71-116 s)** | Mac | `bf2c29c` | **75.9** | **250** | **0.62 GB** | 7 |
+| jsdom (4 parts, 3 runs) | Linux | | 378 | 1,270 | 7.05 GB | 0, 1, 4 |
+| testoise runner, before the three changes (1 run) | Linux | `adcc537` | 115 | 374 | 0.93 GB | 205 |
+| **testoise runner, final build (3 runs)** | Linux | `bf2c29c` | **91** | **314** | **0.64 GB** | 7 |
+
+jsdom was slower in this round than in earlier ones (the Mac had other sessions on it at times). Against the earlier quiet 205 s and 954 CPU s, the final build's Mac lead is 2.7x on time and 3.8x on CPU, not 3.1x and 4.4x. Each Linux jsdom part started cold.
 
 The three 30 December changes were measured one at a time. The memory change costs time and CPU: on the Mac, wall +17% and CPU +11% against the build it started from; on Linux, +25% and +19%.
 
@@ -123,11 +139,10 @@ testoise runner does not run React's suite yet (it has its own Babel preprocesso
 | | | | | | | |
 | jsdom (Jest) | Mac | | 55.2 / 54.1 | 315 / 304 | | |
 | old runner | Mac | before 28 Dec | 30.5 / 30.0 | 95 | | |
-| **testoise DOM, combined build** | Mac | **TODO** | TODO | TODO | TODO | TODO |
 
 ### The other seven projects
 
-testoise DOM, `5b9727b`, Mac.
+testoise DOM, `5b9727b`, Mac. These were not timed again on the final build.
 
 #### Vue (1,077 tests)
 
@@ -136,7 +151,6 @@ testoise DOM, `5b9727b`, Mac.
 | jsdom | 4.94 | 20.4 | 1.20 | 0 |
 | happy-dom | 3.32 | 13.0 | 0.81 | 28-29 |
 | testoise DOM | 1.26 | 4.3 | 0.83 | 0 |
-| testoise, combined build | TODO | TODO | TODO | TODO |
 
 #### Element Plus (2,791 tests)
 
@@ -145,7 +159,6 @@ testoise DOM, `5b9727b`, Mac.
 | jsdom | 25.24 | 123 | 2.05 | 39-40 |
 | happy-dom | 21.47 | 107 | 2.25 | 170-171 |
 | testoise DOM | 4.93 | 26.8 | 3.75 | 5 (none only here) |
-| testoise, combined build | TODO | TODO | TODO | TODO |
 
 #### Mantine (20,637 tests)
 
@@ -154,7 +167,6 @@ testoise DOM, `5b9727b`, Mac.
 | jsdom | 54.06 | 266 | 4.43 | 0-1 |
 | happy-dom | 55.72 | 275 | 7.18 | 1,894 |
 | testoise DOM (older build of 28 Dec) | 19.77 | 107 | 3.54 | 1 |
-| testoise, combined build | TODO | TODO | TODO | TODO |
 
 #### Ant Design (8,499 tests)
 
@@ -163,7 +175,6 @@ testoise DOM, `5b9727b`, Mac.
 | jsdom | 180.53 | 871 | 12.30 | 0 |
 | happy-dom | 120.95 | 770 | 17.39 | 565-570 |
 | testoise DOM (older build of 28 Dec) | 29.52 | 160 | 6.43 | 0 |
-| testoise, combined build | TODO | TODO | TODO | TODO |
 
 #### Svelte (7,645 tests)
 
@@ -172,7 +183,6 @@ testoise DOM, `5b9727b`, Mac.
 | jsdom | 12.65 | 40.4 | 2.12 | 0 |
 | happy-dom | 11.86 | 35.0 | 2.19 | 312 |
 | testoise DOM | 8.99 | 30.5 | 2.04 | 4 (all only here) |
-| testoise, combined build | TODO | TODO | TODO | TODO |
 
 #### Solid (4,678 tests)
 
@@ -181,7 +191,6 @@ testoise DOM, `5b9727b`, Mac.
 | jsdom | 82.15 | 206 | 1.63 | 0 |
 | happy-dom | 81.10 | 171 | 1.49 | 154 |
 | testoise DOM | 11.29 | 34.7 | 2.18 | 1 (only here) |
-| testoise, combined build | TODO | TODO | TODO | TODO |
 
 #### GrapesJS (1,868 tests)
 
@@ -190,7 +199,6 @@ testoise DOM, `5b9727b`, Mac.
 | jsdom | 9.33 | 53.9 | 4.07 | 0 |
 | happy-dom | 51.26 | 50.0 | 4.10 | 354 |
 | testoise DOM | 7.24 | 43.3 | 3.65 | 6 (all only here) |
-| testoise, combined build | TODO | TODO | TODO | TODO |
 
 **Not all of testoise DOM's lead on Vitest projects is the DOM.** testoise DOM turns Vitest's `isolate` setting off. With it also off for jsdom (same build):
 
@@ -207,6 +215,23 @@ So against jsdom with isolate off, the CPU lead is 1.35x on Vue and 1.25x on Sol
 ## Repeat runs: where 10x was reached
 
 **These are not first runs.** I had reported some of them as first runs; that was wrong. From 28 December I counted only first runs toward 10x.
+
+### Final build (testoise runner), repeat runs
+
+Each side reused its own cache, with no file changed. Three rounds each.
+
+| Project | Machine | jsdom: s / CPU s / GB | testoise runner: s / CPU s / GB | Time, CPU, memory factor |
+|---|---|---|---|---|
+| React Hook Form | Mac | 4.72 / 14.5 / 1.83 | 0.41 / 1.3 / 0.16 | **11.5x, 11x, 11x** |
+| React Hook Form | Linux | 5.03 / 12.8 / 1.69 | 0.37 / 1.3 / 0.11 | **13.6x**, 9.8x, **15x** |
+| Base UI | Mac | 42.6 / 139 / 8.08 | 8.8 / 30 / 0.67 | 4.8x, 4.6x, **12x** |
+| Base UI | Linux | 56.4 / 155 / 3.75 | 7.9 / 27 / 0.65 | 7.1x, 5.8x, 5.8x |
+| Sentry | Mac | 239 / 1,081 / 7.43 | 65.7 / 232 / 1.27 | 3.6x, 4.7x, 5.9x |
+| Sentry | Linux | 350 / 1,126 / 7.66 | 80.1 / 293 / 1.09 | 4.4x, 3.8x, 7.0x |
+
+On repeat Sentry runs the runner's peak memory is higher and uneven (0.61 to 1.41 GB). The build before the three changes does the same; I did not trace why.
+
+The rest of this section is about the old runner and the builds between it and today's.
 
 ### What had to be true for a repeat run
 
@@ -234,7 +259,6 @@ So against jsdom with isolate off, the CPU lead is 1.35x on Vue and 1.25x on Sol
 | date-fns (no DOM) | Mac | 6.18 / 26.4 / | 0.35 / 1.18 / | **17.7x, 22x** |
 | Zod (no DOM, all files) | Mac | 18.4 / 79 / | 6.4 / 16 / | 2.9x, 4.9x |
 | TanStack Query (27 Dec) | Mac | 30.55 / 111 / 1,795 | 3.86-4.31 / 17 / 893-977 | 7.1-7.9x, 6.5x, 1.8-2x |
-| **testoise, combined build** | **TODO** | TODO | TODO | TODO |
 
 Caveats:
 
@@ -263,7 +287,6 @@ testoise runner lost part of the old runner's repeat-run speed.
 | Base UI, Mac | 4.9 / 20 / 1.5 | 6.8 / 24 / 1.1 |
 | Base UI, Linux | 6.1 / 22 / 1.0 | 9.1 / 28 / 0.72 |
 | Sentry, Linux | 36 / 139 / 0.57 | 69 / 249 / 1.2 |
-| **combined build** | | **TODO** |
 
 No jsdom repeat run was taken in that round, so I give no factor. On Sentry the gap is in running the files, not in the build. About 40 CPU s of it came from running the 209 failing files a second time. The rest I have not explained. Compiling more ahead is ruled out.
 
@@ -447,7 +470,7 @@ Tests that pass on jsdom and fail on testoise DOM (`5b9727b`):
 
 Also:
 
-- Element Plus on `adcc537`: 13 uncaught "f is not a function" errors from testoise DOM while the carousel tests run, so the run fails although all 2,791 tests pass.
+- Element Plus on `adcc537` (not rechecked on the final build): 13 uncaught "f is not a function" errors from testoise DOM while the carousel tests run, so the run fails although all 2,791 tests pass.
 - "Not implemented" reports skipped a test's `console.error` spy. Fixed.
 - testoise DOM's own timers changed what ran before a test ended (24 Sentry tests under `bun test`). Using Bun's own zero timer fixed most. With it, two tests that pass in the runner still fail under plain `bun test`. Turn-based timers fix those two and break the others, so plain `bun test` cannot have both.
 - A sleeping clock in place of a spinning one saved CPU under plain `bun test` but failed 7 tests in some runs. Not kept.
@@ -463,9 +486,9 @@ Even with edits off, React, the JSX runtimes, `scheduler`, the Ant Design CSS-in
 
 ### testoise runner
 
-- Sentry on `c2ff4a6`: 6 tests fail and 1 file does not load. Causes I wrote down: a setup file missing from the project's Bun preload (2 tests), V8 wording of a cycle error (1), JavaScriptCore giving errors own `line`, `column` and `sourceURL` (1), Bun gap A below (1 test) and Bun gap B (the file that does not load). That is 5 of the 6.
+- Sentry on the final build: 5 test names fail (two of them reported twice) and 1 file does not load, which the runner counts as 7. jsdom fails 0 to 4 in the same rounds. About 200 tests that failed before now pass. Causes I wrote down: a setup file missing from the project's Bun preload (2 tests), V8 wording of a cycle error (1), JavaScriptCore giving errors own `line`, `column` and `sourceURL` (1), Bun gap A below (1 test) and Bun gap B (the file that does not load). The runner also counts 28,944 tests against jsdom's 29,110, because the file that does not load holds 168.
 - Planted bugs: at `adcc537` it caught 100 of jsdom's 104 on Sentry. At `c2ff4a6` it misses none. React Hook Form 31 of 31, Base UI 12 of 12, Vue 8 of 8 (`adcc537`).
-- Other projects on `adcc537`: Vue's DOM tests run with 9 failing (8 also fail under plain `bun test`). Mantine runs with 969 failing, 966 of them from the project's own guard against React `act` warnings. Ant Design, Element Plus, Svelte and GrapesJS do not run whole. React and Solid are not ported. GrapesJS's data tests take over 6 GB under Bun.
+- Other projects on `adcc537`: Vue's DOM tests run with 9 failing (8 also fail under plain `bun test`). Mantine runs with 969 failing, on the final build too; on `adcc537` 966 of them came from the project's own guard against React `act` warnings. Ant Design, Element Plus, Svelte and GrapesJS do not run whole. React and Solid are not ported. GrapesJS's data tests take over 6 GB under Bun.
 - A Sentry replay test with a race of its own failed about 1 in 8 whole runs with the old runner, and 0 of 200 with jsdom.
 - When packages stayed loaded between files in the old runner, 3 of 71 planted leaks still got through.
 
@@ -534,12 +557,12 @@ Separately, on 28 December I did post three other items to Bun: comments on [#73
 
 ### Not checked
 
-- The combined build's figures on any machine (the TODO rows).
+- Final build: timings for Mantine, Vue, Element Plus and the other projects not listed in section 1; Linux first runs for React Hook Form and Base UI; happy-dom.
+- Repeat runs after editing a file, on the final build.
+- A fresh install with npm, pnpm or yarn. React 18.
 - x64 (Intel, AMD). Under emulation on arm64 the memory put-back could not run. Windows was never tried; WSL is Linux but was not tested.
-- Linux for testoise DOM beyond four projects, and for the 30 December failure fixes.
+- Linux for testoise DOM beyond four projects.
 - A quiet machine for most 29 and 30 December runner figures. Single runs differed by up to 10% and sometimes far more.
-- jsdom was not measured again for the memory factor of `1d9cab1`.
-- Repeat runs of the memory and speed changes.
 - The web platform tests. testoise DOM is checked against jsdom and real projects only.
 
 ### Corrected
