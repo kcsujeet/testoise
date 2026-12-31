@@ -115,8 +115,15 @@ const install = () => {
 	}
 
 	// Jest holds two errors equal by their messages alone.
-	B.expect.addEqualityTesters([
-		(a: unknown, b: unknown) =>
+	// (Bun has it; its types do not say so.)
+	(
+		B.expect as unknown as {
+			addEqualityTesters(
+				testers: ((a: unknown, b: unknown) => unknown)[],
+			): void;
+		}
+	).addEqualityTesters([
+		(a, b) =>
 			a instanceof Error && b instanceof Error
 				? a.message === b.message
 				: undefined,
